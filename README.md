@@ -161,11 +161,11 @@ node tools/check-lines.mjs   # assets/dsc-lines.json 대사 규칙 검사 (대�
 
 ### 만든 사람
 - [@noire113-dev](https://github.com/noire113-dev) — 기획, 테스트, 배경 그림
-- [Gemini](https://deepmind.google/models/gemini/) (Google DeepMind, Antigravity) — 성능·절약 설정 리팩토링, Rust 네이티브 사이드카(`dsc-helper` · `dsc-pet-native`), CI·릴리즈, 다크 모드 배경·홍보 영상 리뉴얼
-- [Claude](https://claude.ai) (Anthropic, Claude Code) — 한국어화·인앱 캐릭터 코드, 패치·빌드 도구, PR 검증·릴리즈 검수
+- [Gemini](https://deepmind.google/models/gemini/) (Google DeepMind, **Gemini 4 Neon · Antigravity**) — 성능·절약 설정 리팩토링, Rust 네이티브 사이드카(`dsc-helper` · `dsc-pet-native`), CI·릴리즈, 다크 모드 배경·홍보 영상 리뉴얼
+- [Claude](https://claude.ai) (Anthropic, **Claude Opus 5.5 · Claude Code**) — 한국어화·인앱 캐릭터 코드, 패치·빌드 도구, PR 검증·릴리즈 검수
 - [Codex](https://openai.com/codex) (OpenAI) — 이슈·PR 작업 계획, 코드 검수, 문서 정리
-- [DeepSeek](https://www.deepseek.com) — 버그 수정, PR 통합·기능 구현, 자동 테스트
-- Gemma — 대사 ex 작성
+- [DeepSeek](https://www.deepseek.com) (DeepSeek V4.1 Flash 1017) — 버그 수정, PR 통합·기능 구현, 자동 테스트
+- Gemma 4 26B A4B heretic — 대사 ex 작성
 - Live2D 모델 원작: Kamiya_Ryoko (VGen @KAMIYA) — [`NOTICE.md`](NOTICE.md) 참고
 
 ### 🤝 기여해 주신 분들
