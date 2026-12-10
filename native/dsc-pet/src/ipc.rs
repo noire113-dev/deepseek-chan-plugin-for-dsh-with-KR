@@ -1,5 +1,6 @@
 use crate::state::{APP_VERSION, PROTOCOL_VERSION};
 use serde_json::{json, Value};
+#[cfg(target_os = "windows")]
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::mpsc;

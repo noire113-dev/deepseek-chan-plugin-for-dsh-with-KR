@@ -3,3 +3,4 @@
 [env]
 GGML_NATIVE = { value = "OFF", force = false }
 GGML_METAL = { value = "OFF", force = false }
+GGML_CCACHE = { value = "OFF", force = false }
