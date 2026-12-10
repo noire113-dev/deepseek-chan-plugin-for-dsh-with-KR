@@ -1,341 +1,1430 @@
 <!doctype html>
-<html lang="ko"><head><meta charset="utf-8">
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>DeepSeek쟝 Plugin for DSH with KR — v1.0.0 Production Promo (46s)</title>
 <script>
-  // 가상 시계: 녹화기가 넘겨 주는 시간으로만 흐름 (모든 움직임이 프레임마다 정확히 같음)
-  (() => { let vt = 0; performance.now = () => vt; window.__setT = (ms) => { vt = ms; }; })();
+  (() => {
+    let vt = 0;
+    performance.now = () => vt;
+    window.__setT = (ms) => { vt = ms; };
+  })();
 </script>
 <script src="assets/vendor/live2dcubismcore.min.js"></script>
 <script src="assets/vendor/pixi.min.js"></script>
 <script src="assets/vendor/cubism4.patched.js"></script>
-<script src="stage.js"></script>
+<script src="stage-pro.js"></script>
 <style>
-  :root { --navy: #26315e; --accent: #5b5bd6; --accent2: #8b7bff; --pink: #ff8fb8; --mint: #59c9b5; --soft: #eef0ff; }
-  html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; font-family: "Malgun Gothic", sans-serif; color: var(--navy); word-break: keep-all; overflow-wrap: break-word; }
-  body { background: linear-gradient(135deg, #f7f3ff 0%, #eef4ff 55%, #fdf0f7 100%); }
+  :root {
+    --ink: #171F3A;
+    --ink-2: #4A5578;
+    --ink-3: #7682A8;
+    --dsc-navy: #26315e;
+    --dsc-blue: #5f7cf5;
+    --dsc-blue-soft: #8fa6ff;
+    --dsc-pink: #ff8fbd;
+    --cobalt: #4D6BF4;
+    --mint: #12A582;
+    --mint-bright: #34D9AE;
+    --font-sans: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Segoe UI Variable", "Malgun Gothic", sans-serif;
+    --font-mono: "Cascadia Code", "D2Coding", Consolas, monospace;
+  }
+
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    padding: 0;
+    width: 1920px;
+    height: 1080px;
+    overflow: hidden;
+    font-family: var(--font-sans);
+    color: var(--ink);
+    word-break: keep-all;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: geometricPrecision;
+  }
   .abs { position: absolute; }
-  #dots { inset: 0; background-image: radial-gradient(#5b5bd61f 2px, transparent 2px); background-size: 34px 34px; }
-  .blob { border-radius: 50%; filter: blur(60px); opacity: .55; }
-  #char { left: 0; top: 0; width: 1000px; height: 1000px; transform-origin: 0 0; }
-  #char canvas { position: absolute; left: 0; top: 0; }
-  #shadow { left: 230px; top: 940px; width: 560px; height: 60px; border-radius: 50%; background: radial-gradient(#26315e33, transparent 70%); }
-  #bubble { position: absolute; max-width: 560px; padding: 22px 30px; border-radius: 28px; background: #fff; border: 3px solid #a9b6ff;
-    font-size: 36px; font-weight: 700; line-height: 1.35; box-shadow: 0 14px 40px #5b5bd633; opacity: 0; white-space: pre-wrap; }
-  #bubble.show { opacity: 1; }
-  #bubble.mutter { border-style: dashed; color: #5a6390; font-style: italic; font-weight: 600; background: #f7f8ff; }
-  .h1 { font-size: 104px; font-weight: 800; letter-spacing: -2px; }
-  .tag { font-size: 44px; font-weight: 700; color: var(--accent); }
-  .p { font-size: 32px; color: #45507a; }
-  .sec { left: 90px; top: 70px; display: flex; align-items: center; gap: 22px; }
-  .sec b { font-size: 30px; color: #fff; background: var(--accent); border-radius: 14px; padding: 8px 18px; }
-  .sec span { font-size: 54px; font-weight: 800; }
-  .label { padding: 16px 24px; background: #fffffff0; border-radius: 20px; box-shadow: 0 10px 30px #5b5bd622; border-left: 8px solid var(--accent); }
-  .label .t { font-size: 34px; font-weight: 800; } .label .d { font-size: 26px; color: #5b6390; margin-top: 4px; }
-  svg#lines { left: 0; top: 0; width: 1920px; height: 1080px; overflow: visible; }
-  .chip { padding: 18px 28px; background: #fff; border-radius: 22px; box-shadow: 0 10px 30px #5b5bd622; text-align: center; }
-  .chip .n { font-size: 54px; font-weight: 800; color: var(--accent); } .chip .d { font-size: 24px; color: #5b6390; }
-  .step { left: 1250px; width: 610px; height: 132px; display: flex; align-items: center; gap: 26px; padding: 0 28px; box-sizing: border-box;
-    border-radius: 26px; background: #ffffffa0; border: 3px solid transparent; transform-origin: 0 50%; }
-  .step .ic { width: 78px; height: 78px; border-radius: 50%; display: grid; place-items: center; font-size: 40px; background: var(--soft); flex: none; }
-  .step .t { font-size: 36px; font-weight: 800; } .step .d { font-size: 25px; color: #5b6390; margin-top: 2px; }
-  .step.on { background: #fff; border-color: var(--accent); box-shadow: 0 16px 44px #5b5bd640; }
-  .syl { width: 150px; height: 170px; border-radius: 26px; background: #fff; display: flex; flex-direction: column; align-items: center; justify-content: center; box-shadow: 0 10px 30px #5b5bd61e; border: 4px solid transparent; }
-  .syl .c { font-size: 84px; font-weight: 800; line-height: 1; } .syl .v { font-size: 30px; color: var(--accent); margin-top: 10px; font-weight: 700; }
-  .syl.on { border-color: var(--accent); transform: translateY(-14px); box-shadow: 0 20px 44px #5b5bd650; }
-  .vow { width: 96px; height: 96px; border-radius: 50%; background: #fff; display: grid; place-items: center; font-size: 42px; font-weight: 800; color: #9aa3c8; box-shadow: 0 8px 24px #5b5bd61a; }
-  .vow.on { background: var(--accent); color: #fff; }
-  .card { width: 380px; padding: 30px 30px; background: #fff; border-radius: 30px; box-shadow: 0 16px 44px #5b5bd626; }
-  .card .ic { font-size: 54px; } .card .t { font-size: 36px; font-weight: 800; margin-top: 10px; } .card .d { font-size: 25px; color: #5b6390; margin-top: 8px; line-height: 1.4; }
-  #hand { width: 120px; height: 120px; }
-  /* Harness 창 (리소스 테마 색과 배경 그림으로 다시 그림) */
-  .win { left: 0; top: 0; width: 1240px; height: 840px; border-radius: 24px; overflow: hidden; background: linear-gradient(135deg, #fbf8ff, #f1f3ff 60%, #fdf2f8);
-    box-shadow: 0 30px 80px #26315e30, 0 0 0 1px #5f7cf522; transform-origin: 0 0; }
-  .win .tb { height: 46px; display: flex; align-items: center; gap: 22px; padding: 0 20px; font-size: 18px; color: #5a6390; border-bottom: 1px solid #5f7cf514; }
-  .win .tb .ctl { margin-left: auto; letter-spacing: 18px; color: #7a82a8; }
-  .win .side { position: absolute; left: 0; top: 46px; bottom: 0; width: 250px; padding: 22px 18px; box-sizing: border-box; background: #ffffff66; border-right: 1px solid #5f7cf514; }
-  .win .logo { font-size: 26px; font-weight: 800; color: #26315e; } .win .logo b { font-size: 13px; background: #26315e; color: #fff; padding: 2px 6px; border-radius: 4px; vertical-align: 4px; margin-left: 4px; }
-  .win .newb { margin: 22px 0 18px; height: 48px; border-radius: 14px; display: grid; place-items: center; color: #fff; font-size: 19px; font-weight: 700; background: linear-gradient(90deg, #7f8cff, #b48cff); box-shadow: 0 8px 20px #8f7cff44; }
-  .win .si { font-size: 18px; color: #3d4670; padding: 9px 6px; } .win .sg { font-size: 15px; color: #8a90b0; margin: 18px 6px 6px; }
-  .win .ss { font-size: 17px; padding: 10px 12px; border-radius: 12px; background: #5f7cf51c; color: #26315e; }
-  .win .main { position: absolute; left: 250px; top: 46px; right: 0; bottom: 0; }
-  .win .wp { position: absolute; right: -60px; top: 10px; width: 640px; opacity: .28; }
-  .win .conv { position: absolute; left: 60px; right: 60px; top: 34px; display: flex; flex-direction: column; gap: 18px; }
-  .win .umsg { align-self: flex-end; max-width: 620px; padding: 16px 22px; border-radius: 20px; background: linear-gradient(135deg, #eef0ff, #fde9f3); font-size: 21px; line-height: 1.45; box-shadow: 0 4px 14px #5f7cf514; }
-  .win .proc { font-size: 19px; color: #5a6390; display: flex; gap: 10px; align-items: center; } .win .proc .sep { color: #b0b6d4; }
-  .win .proc.live #proct { background: linear-gradient(90deg, #5a6390 30%, #b9c3ff 50%, #5a6390 70%); background-size: 200% 100%; -webkit-background-clip: text; color: transparent; }
-  .win .tool { font-size: 19px; color: #3d4670; padding: 12px 16px; border-radius: 14px; background: #ffffffb0; border: 1px solid #5f7cf522; display: flex; gap: 12px; align-items: center; }
-  .win code { font-family: Consolas, monospace; font-size: 17px; background: #eef0ff; padding: 3px 10px; border-radius: 8px; color: #4a4fc4; }
-  .win .appr { padding: 18px 20px; border-radius: 18px; background: #fff; border: 2px solid #ffb86b; box-shadow: 0 10px 26px #ffb86b33; font-size: 20px; }
-  .win .appr .bt { display: flex; gap: 12px; margin-top: 14px; } .win .appr .b { padding: 9px 22px; border-radius: 12px; font-size: 18px; font-weight: 700; background: #eef0ff; color: #5a6390; }
-  .win .appr .b.ok { background: linear-gradient(90deg, #7f8cff, #a88cff); color: #fff; } .win .appr .b.ok.press { transform: scale(.94); filter: brightness(.9); }
-  .win .ans { font-size: 21px; line-height: 1.6; color: #26315e; max-width: 640px; }
-  .win .composer { position: absolute; left: 50px; right: 50px; bottom: 36px; height: 130px; border-radius: 22px; background: #ffffffe8; border: 2px solid #e7b9e3; box-shadow: 0 10px 30px #b48cff22; }
-  .win .ctext { position: absolute; left: 22px; top: 18px; font-size: 20px; color: #9aa0bf; } .win .ctext.typing { color: #26315e; }
-  .win .crow { position: absolute; left: 18px; right: 18px; bottom: 14px; display: flex; align-items: center; gap: 16px; font-size: 16px; color: #5a6390; }
-  .win .crow .model { margin-left: auto; } .win .cbtn { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 20px; background: linear-gradient(135deg, #c8b4ff, #f2a6d8); }
-  .flow { left: 90px; top: 128px; display: flex; gap: 14px; align-items: center; }
-  .flow .fc { padding: 10px 20px; border-radius: 999px; background: #ffffffc0; font-size: 22px; font-weight: 700; color: #7a82a8; border: 2px solid transparent; }
-  .flow .fc.on { background: #fff; color: #26315e; border-color: var(--accent); box-shadow: 0 8px 22px #5b5bd640; transform: scale(1.08); }
-  .flow .ar { color: #b0b6d4; font-size: 22px; }
-  #cur { width: 40px; height: 40px; }
-  .ft { width: 262px; height: 232px; padding: 26px 24px; box-sizing: border-box; background: #fff; border-radius: 24px; box-shadow: 0 12px 34px #5b5bd622; }
-  .ft .ic { font-size: 52px; line-height: 1; } .ft .t { font-size: 24px; font-weight: 800; margin-top: 16px; white-space: nowrap; letter-spacing: -0.5px; } .ft .d { font-size: 20px; color: #5b6390; margin-top: 6px; line-height: 1.35; }
-  .oss { padding: 14px 26px; border-radius: 999px; background: #26315e; color: #fff; font-size: 26px; font-weight: 700; }
 
-  .ring { width: 40px; height: 40px; border-radius: 50%; border: 6px solid var(--pink); }
-  #dot { width: 34px; height: 34px; border-radius: 50%; background: var(--pink); box-shadow: 0 0 0 10px #ff8fb844; }
-</style></head>
+  /* ===== STUDIO BACKDROPS ===== */
+  #bg-light {
+    inset: 0;
+    background:
+      radial-gradient(ellipse 900px 680px at 78% 48%, rgba(133, 156, 255, 0.24), transparent 68%),
+      radial-gradient(ellipse 760px 580px at 14% 88%, rgba(242, 152, 198, 0.18), transparent 65%),
+      radial-gradient(ellipse 680px 520px at 18% 12%, rgba(164, 196, 255, 0.16), transparent 65%),
+      linear-gradient(142deg, #F8F9FE 0%, #EFF3FF 52%, #FCF4F9 100%);
+  }
+  #bg-grid-light {
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(77, 107, 244, 0.042) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(77, 107, 244, 0.042) 1px, transparent 1px);
+    background-size: 64px 64px;
+    -webkit-mask-image: radial-gradient(ellipse 85% 85% at 50% 50%, #000 35%, transparent 100%);
+    mask-image: radial-gradient(ellipse 85% 85% at 50% 50%, #000 35%, transparent 100%);
+  }
+  #bg-dark {
+    inset: 0;
+    opacity: 0;
+    background:
+      radial-gradient(ellipse 840px 680px at 80% 54%, rgba(92, 122, 255, 0.28), transparent 66%),
+      radial-gradient(ellipse 640px 520px at 18% 18%, rgba(52, 217, 174, 0.13), transparent 62%),
+      radial-gradient(ellipse 660px 520px at 32% 92%, rgba(154, 118, 255, 0.14), transparent 65%),
+      linear-gradient(148deg, #0B0F1C 0%, #11172A 54%, #151428 100%);
+  }
+  #bg-grid-dark {
+    inset: 0;
+    opacity: 0;
+    background-image:
+      linear-gradient(rgba(143, 164, 255, 0.055) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(143, 164, 255, 0.055) 1px, transparent 1px);
+    background-size: 64px 64px;
+    -webkit-mask-image: radial-gradient(ellipse 85% 85% at 50% 50%, #000 35%, transparent 100%);
+    mask-image: radial-gradient(ellipse 85% 85% at 50% 50%, #000 35%, transparent 100%);
+  }
+  .orb { border-radius: 50%; filter: blur(70px); pointer-events: none; }
+
+  #char-halo {
+    width: 680px;
+    height: 680px;
+    border-radius: 50%;
+    pointer-events: none;
+    background: radial-gradient(circle, rgba(122, 146, 255, 0.22) 0%, rgba(238, 124, 168, 0.10) 46%, transparent 72%);
+    border: 1.5px solid rgba(255, 255, 255, 0.55);
+    box-shadow: 0 0 0 38px rgba(120, 142, 255, 0.045);
+  }
+  #char-halo.dark {
+    background: radial-gradient(circle, rgba(105, 134, 255, 0.34) 0%, rgba(52, 217, 174, 0.10) 48%, transparent 72%);
+    border-color: rgba(143, 164, 255, 0.20);
+    box-shadow: 0 0 0 38px rgba(105, 134, 255, 0.06);
+  }
+  #pet-floor-shadow {
+    width: 240px;
+    height: 30px;
+    border-radius: 50%;
+    background: radial-gradient(ellipse at center, rgba(28, 39, 86, 0.26) 0%, rgba(28, 39, 86, 0.08) 54%, transparent 76%);
+    filter: blur(5px);
+    pointer-events: none;
+    opacity: 0;
+  }
+
+  #char-wrap {
+    left: 0;
+    top: 0;
+    width: 1100px;
+    height: 1760px;
+    transform-origin: 0 0;
+    z-index: 30;
+    pointer-events: none;
+    filter: drop-shadow(0 24px 38px rgba(28, 40, 92, 0.14));
+  }
+  #char-wrap canvas { display: block; width: 1100px; height: 1760px; }
+
+  /* ===== SHARED GLASS & HEADERS ===== */
+  .glass {
+    background: rgba(255, 255, 255, 0.82);
+    backdrop-filter: blur(28px) saturate(165%);
+    -webkit-backdrop-filter: blur(28px) saturate(165%);
+    border: 1px solid rgba(255, 255, 255, 0.92);
+    box-shadow: 0 22px 54px rgba(32, 46, 102, 0.085), 0 4px 14px rgba(32, 46, 102, 0.04), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  }
+  .glass-dark {
+    background: rgba(21, 27, 46, 0.78);
+    backdrop-filter: blur(28px) saturate(160%);
+    -webkit-backdrop-filter: blur(28px) saturate(160%);
+    border: 1px solid rgba(150, 174, 255, 0.18);
+    box-shadow: 0 26px 60px rgba(4, 7, 18, 0.45), 0 4px 16px rgba(4, 7, 18, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.09);
+  }
+
+  .scene-layer { inset: 0; z-index: 20; pointer-events: none; }
+  .scene-head {
+    left: 100px;
+    top: 64px;
+    right: 100px;
+    height: 62px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .scene-head-left { display: flex; align-items: center; gap: 18px; }
+  .sec-num {
+    display: inline-flex; align-items: center; justify-content: center;
+    height: 40px; padding: 0 16px; border-radius: 12px;
+    background: linear-gradient(135deg, #4D6BF4, #7B6CFF);
+    color: #fff; font-size: 18px; font-weight: 800; letter-spacing: 0.04em;
+    font-variant-numeric: tabular-nums; box-shadow: 0 8px 20px rgba(77, 107, 244, 0.30);
+  }
+  .sec-num.mint {
+    background: linear-gradient(135deg, #16B38E, #4D6BF4);
+    box-shadow: 0 8px 24px rgba(22, 179, 142, 0.34);
+  }
+  .sec-title { font-size: 40px; font-weight: 800; letter-spacing: -0.032em; color: var(--ink); }
+  .sec-title.light { color: #F4F7FF; }
+  .head-pill {
+    display: inline-flex; align-items: center; gap: 10px; height: 44px; padding: 0 20px;
+    border-radius: 999px; font-size: 17px; font-weight: 600; color: #38446E;
+    letter-spacing: -0.01em; white-space: nowrap;
+  }
+  .head-pill.dark { color: #D2DCFF; }
+  .dot-live { width: 9px; height: 9px; border-radius: 50%; background: var(--cobalt); box-shadow: 0 0 0 4px rgba(77, 107, 244, 0.18); }
+  .dot-live.mint { background: var(--mint-bright); box-shadow: 0 0 0 4px rgba(52, 217, 174, 0.22); }
+
+  /* 5-Act Chapter Progress Rail */
+  #progress-rail { left: 100px; bottom: 24px; display: flex; align-items: center; gap: 10px; z-index: 60; }
+  .p-seg { width: 42px; height: 4px; border-radius: 999px; background: rgba(36, 48, 96, 0.14); overflow: hidden; }
+  .p-seg.dark { background: rgba(255, 255, 255, 0.16); }
+  .p-fill { height: 100%; width: 0%; border-radius: 999px; background: linear-gradient(90deg, #4D6BF4, #EE7CA8); }
+  .p-seg.dark .p-fill { background: linear-gradient(90deg, #34D9AE, #7E96FF); }
+
+  /* ===== REAL assets/character.css BUBBLES ===== */
+  .char-bubble {
+    z-index: 45;
+    padding: 19px 26px;
+    border-radius: 22px;
+    font-size: 24px;
+    font-weight: 700;
+    line-height: 1.44;
+    letter-spacing: -0.02em;
+    color: var(--dsc-navy);
+    background: #fffffff7;
+    border: 2.5px solid var(--dsc-blue-soft);
+    box-shadow: 0 14px 36px rgba(95, 124, 245, 0.20), 0 4px 12px rgba(23, 31, 58, 0.05);
+    opacity: 0;
+  }
+  .char-bubble::after {
+    content: "";
+    position: absolute;
+    width: 18px; height: 18px;
+    background: #ffffff;
+    border-right: 2.5px solid var(--dsc-blue-soft);
+    border-bottom: 2.5px solid var(--dsc-blue-soft);
+    clip-path: polygon(100% 0, 100% 100%, 0 100%);
+    transform: rotate(45deg);
+    bottom: -10px;
+    left: var(--tail-x, 50%);
+    margin-left: -9px;
+  }
+  .char-bubble.mutter {
+    border: 2.5px dashed #b9c6ff;
+    background: #f7f8fff5;
+    color: #5a6390;
+    box-shadow: 0 14px 34px rgba(95, 124, 245, 0.16);
+  }
+  .char-bubble.mutter::after {
+    background: #f7f8ff;
+    border-right: 2.5px dashed #b9c6ff;
+    border-bottom: 2.5px dashed #b9c6ff;
+    clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  }
+  .char-bubble.dark {
+    background: #22242bf2;
+    border: 2.5px solid #5a6ba8;
+    color: #e8ebf5;
+    box-shadow: 0 20px 46px rgba(0, 0, 0, 0.45);
+  }
+  .char-bubble.dark::after {
+    background: #22242b;
+    border-right: 2.5px solid #5a6ba8;
+    border-bottom: 2.5px solid #5a6ba8;
+    clip-path: polygon(100% 0, 100% 100%, 0 100%);
+  }
+  .bubble-kicker {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 13.5px; font-weight: 700; font-style: normal;
+    color: var(--dsc-blue); margin-bottom: 6px;
+  }
+  .bubble-mutter-text { font-style: italic; font-weight: 600; font-size: 24px; color: #46507d; }
+
+  /* ===== ACT 1: HERO (0 - 7s) ===== */
+  #s1-col { left: 104px; top: 256px; width: 890px; }
+  .hero-eyebrow {
+    display: inline-flex; align-items: center; gap: 12px; height: 46px; padding: 0 22px;
+    border-radius: 999px; font-size: 16.5px; font-weight: 700; color: #364575; margin-bottom: 34px;
+  }
+  .hero-ver-tag {
+    display: inline-flex; align-items: center; height: 27px; padding: 0 12px; border-radius: 999px;
+    background: linear-gradient(135deg, #4D6BF4, #7B6CFF); color: #fff; font-size: 14px; font-weight: 800; letter-spacing: 0.03em;
+  }
+  .hero-title { margin: 0; font-size: 92px; font-weight: 800; line-height: 1.07; letter-spacing: -0.04em; color: #141C38; }
+  .hero-title .grad {
+    display: block; margin-top: 8px; font-size: 80px;
+    background: linear-gradient(108deg, #3A5AF0 0%, #6D63FF 52%, #D466A0 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .hero-sub { margin: 32px 0 0; font-size: 26px; font-weight: 500; line-height: 1.56; letter-spacing: -0.02em; color: var(--ink-2); }
+  .hero-sub strong { color: var(--ink); font-weight: 700; }
+  .hero-capsule { margin-top: 44px; display: inline-flex; align-items: center; gap: 16px; padding: 16px 26px; border-radius: 22px; }
+  .cap-item { display: inline-flex; align-items: center; gap: 9px; font-size: 18px; font-weight: 700; color: #243059; white-space: nowrap; }
+  .cap-sep { width: 1px; height: 18px; background: rgba(77, 107, 244, 0.22); }
+  .hero-meta-row { margin-top: 22px; display: flex; align-items: center; gap: 20px; font-size: 16px; font-weight: 600; color: var(--ink-3); }
+  .hero-meta-row span { display: inline-flex; align-items: center; gap: 7px; }
+
+  /* ===== ACT 2: REAL WINDOWS DSH PASTEL UI (7 - 16s) ===== */
+  #dsh-win {
+    left: 100px; top: 162px; width: 1110px; height: 836px; border-radius: 22px; overflow: hidden;
+    background: linear-gradient(155deg, #f6f8ff 0%, #eaf0ff 54%, #fbefff 100%);
+    border: 1.5px solid rgba(95, 124, 245, 0.18);
+    box-shadow: 0 32px 76px rgba(38, 49, 94, 0.14), 0 6px 20px rgba(38, 49, 94, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
+  .dsh-tb {
+    height: 44px; padding: 0 18px; display: flex; align-items: center; gap: 20px;
+    font-size: 15.5px; font-weight: 500; color: #5a6390;
+    background: rgba(255, 255, 255, 0.52); border-bottom: 1px solid rgba(95, 124, 245, 0.12);
+  }
+  .dsh-tb-ctl { margin-left: auto; display: flex; align-items: center; gap: 20px; font-size: 15px; color: #6f79a3; }
+  .dsh-body { display: flex; height: calc(100% - 44px); }
+  .dsh-side {
+    width: 244px; padding: 20px 16px; background: rgba(255, 255, 255, 0.46);
+    border-right: 1px solid rgba(95, 124, 245, 0.12); display: flex; flex-direction: column;
+  }
+  .dsh-brand { font-size: 24px; font-weight: 800; letter-spacing: -0.03em; color: var(--dsc-navy); display: flex; align-items: center; gap: 5px; padding-left: 4px; }
+  .dsh-brand b { font-size: 11px; font-weight: 800; letter-spacing: 0.05em; background: var(--dsc-navy); color: #fff; padding: 3px 6px; border-radius: 5px; }
+  .dsh-new-btn {
+    margin: 20px 0 16px; height: 44px; border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 8px;
+    color: #fff; font-size: 16.5px; font-weight: 700;
+    background: linear-gradient(135deg, #6f8cff, #b58cff); box-shadow: 0 7px 18px rgba(111, 140, 255, 0.34);
+  }
+  .dsh-si { display: flex; align-items: center; gap: 10px; padding: 9px 10px; font-size: 16px; font-weight: 600; color: #3d4670; border-radius: 11px; }
+  .dsh-sg { font-size: 13.5px; font-weight: 700; color: #8a90b0; margin: 18px 10px 6px; }
+  .dsh-ss { padding: 10px 12px; border-radius: 12px; font-size: 15.5px; font-weight: 700; background: #dfe7ff; color: var(--dsc-navy); margin-top: 4px; }
+  .dsh-ss.dim { background: transparent; color: #5b6590; font-weight: 500; }
+
+  .dsh-main { flex: 1; position: relative; padding: 26px 38px 24px; display: flex; flex-direction: column; overflow: hidden; }
+  .dsh-wp {
+    position: absolute; right: -36px; bottom: -10px; height: 760px; opacity: 0.24; pointer-events: none;
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 32%);
+    mask-image: linear-gradient(to right, transparent 0%, #000 32%);
+  }
+  .dsh-conv { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 14px; }
+  .dsh-umsg {
+    align-self: flex-end; max-width: 590px; padding: 14px 22px; border-radius: 20px;
+    background: linear-gradient(135deg, #e3eaffeb, #ffe9f3eb);
+    border: 1px solid rgba(95, 124, 245, 0.16); font-size: 18px; font-weight: 600;
+    color: var(--dsc-navy); line-height: 1.46; box-shadow: 0 5px 16px rgba(95, 124, 245, 0.08);
+  }
+  .dsh-proc { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; color: #5a6390; padding: 2px 4px; }
+  .dsh-proc .en { font-family: var(--font-mono); font-size: 13.5px; font-weight: 500; color: #707aa6; }
+  .dsh-tool {
+    display: flex; align-items: center; gap: 12px; padding: 12px 18px; border-radius: 15px;
+    background: rgba(255, 255, 255, 0.84); backdrop-filter: blur(12px);
+    border: 1px solid rgba(95, 124, 245, 0.18); font-size: 16.5px; color: #36406b;
+  }
+  .dsh-tool code, .dsh-appr code {
+    font-family: var(--font-mono); font-size: 14px; font-weight: 600;
+    background: #eef0ff; color: #4a4fc4; padding: 4px 10px; border-radius: 8px;
+  }
+  .dsh-tool-st { margin-left: auto; font-size: 14.5px; font-weight: 700; color: #7c85b0; }
+  .dsh-tool-st.done { color: var(--mint); }
+  .dsh-appr {
+    padding: 16px 20px; border-radius: 18px; background: #fffffffa;
+    border: 2px solid #ffb86b; box-shadow: 0 12px 28px rgba(255, 184, 107, 0.22);
+    font-size: 17.5px; color: var(--dsc-navy);
+  }
+  .dsh-appr-head { display: flex; align-items: center; gap: 10px; }
+  .dsh-appr-btns { display: flex; gap: 10px; margin-top: 13px; }
+  .dsh-btn { padding: 8px 22px; border-radius: 11px; font-size: 15.5px; font-weight: 700; background: #eef0ff; color: #5a6390; }
+  .dsh-btn.ok { background: linear-gradient(90deg, #7f8cff, #a88cff); color: #fff; box-shadow: 0 6px 14px rgba(127, 140, 255, 0.30); }
+  .dsh-btn.ok.press { transform: scale(0.93); filter: brightness(0.92); }
+  .dsh-ans {
+    padding: 16px 20px; border-radius: 18px; background: rgba(255, 255, 255, 0.88);
+    border: 1px solid rgba(95, 124, 245, 0.16); font-size: 17.5px; font-weight: 600;
+    line-height: 1.56; color: var(--dsc-navy);
+  }
+  .dsh-ans b { color: var(--dsc-blue); }
+
+  /* Live stage indicator pills inside Act 2 */
+  .dsh-flow-bar {
+    position: relative; z-index: 2; margin-top: auto; margin-bottom: 14px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .df-pill {
+    padding: 7px 14px; border-radius: 999px; font-size: 13.5px; font-weight: 700;
+    color: #7D87AD; background: rgba(255, 255, 255, 0.72); border: 1.5px solid transparent;
+  }
+  .df-pill.on {
+    background: #fff; color: var(--dsc-blue); border-color: var(--dsc-blue);
+    box-shadow: 0 6px 16px rgba(95, 124, 245, 0.22);
+  }
+  .df-sep { color: #B4BDDC; font-weight: 700; }
+
+  .dsh-composer {
+    position: relative; z-index: 2; height: 112px; border-radius: 20px; padding: 15px 20px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    border: 1.8px solid transparent;
+    background: linear-gradient(#ffffffeb, #ffffffeb) padding-box, linear-gradient(120deg, var(--dsc-blue-soft), var(--dsc-pink)) border-box;
+    box-shadow: 0 10px 28px rgba(95, 124, 245, 0.14), 0 0 0 4px rgba(255, 143, 189, 0.08);
+  }
+  .dsh-comp-ph { font-size: 16px; color: #939cbe; font-weight: 500; }
+  .dsh-comp-row { display: flex; align-items: center; gap: 14px; font-size: 14.5px; font-weight: 600; color: #5a6390; }
+  .dsh-comp-model { margin-left: auto; color: #4c5686; font-weight: 600; }
+  .dsh-send-btn {
+    width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center;
+    color: #fff; font-size: 17px; font-weight: 800;
+    background: linear-gradient(135deg, var(--dsc-blue), var(--dsc-pink));
+    box-shadow: 0 5px 14px rgba(255, 143, 189, 0.42);
+  }
+
+  /* ===== ACT 3: FULL-BODY OUTSIDE PET + REAL MENU + #dsc-pet-panel + TTS (16 - 26s) ===== */
+  #desktop-stage {
+    left: 100px; top: 162px; width: 1000px; height: 836px; border-radius: 26px; overflow: hidden;
+    background: linear-gradient(148deg, #DDE5FF 0%, #EAEFFF 50%, #F8E5F2 100%);
+    border: 1.5px solid rgba(255, 255, 255, 0.92);
+    box-shadow: 0 26px 64px rgba(30, 44, 98, 0.11), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  }
+  .bg-apps-wrap { position: absolute; inset: 0; filter: blur(2.0px); opacity: 0.90; }
+  .mock-ide {
+    position: absolute; left: 30px; top: 34px; width: 580px; height: 390px; border-radius: 16px;
+    background: #171B2A; border: 1px solid rgba(255, 255, 255, 0.10); box-shadow: 0 20px 44px rgba(17, 23, 44, 0.24); overflow: hidden;
+  }
+  .mock-ide-bar {
+    height: 34px; padding: 0 14px; display: flex; align-items: center; justify-content: space-between;
+    background: #1E2438; border-bottom: 1px solid rgba(255, 255, 255, 0.06); font-family: var(--font-mono); font-size: 12px; color: #93A0C8;
+  }
+  .mock-ide-code { padding: 16px 20px; font-family: var(--font-mono); font-size: 13px; line-height: 1.72; color: #B8C5EA; }
+  .c-kw { color: #9E8BFF; } .c-fn { color: #75B7FF; } .c-str { color: #6BE0B8; } .c-cm { color: #5C6890; }
+  .mock-browser {
+    position: absolute; left: 60px; top: 340px; width: 610px; height: 390px; border-radius: 16px;
+    background: rgba(255, 255, 255, 0.94); border: 1px solid rgba(95, 124, 245, 0.16);
+    box-shadow: 0 20px 46px rgba(32, 46, 102, 0.13); overflow: hidden;
+  }
+  .mock-br-bar { height: 38px; padding: 0 14px; display: flex; align-items: center; background: #F4F6FD; border-bottom: 1px solid #E6EBF9; }
+  .mock-url { flex: 1; height: 23px; border-radius: 7px; background: #fff; border: 1px solid #E2E7F7; padding: 0 10px; display: flex; align-items: center; font-family: var(--font-mono); font-size: 11.5px; color: #6E7AA4; }
+  .mock-br-body { padding: 20px 22px; }
+  .skel-h { width: 190px; height: 16px; border-radius: 6px; background: #DCE4FA; margin-bottom: 12px; }
+  .skel-l { height: 10px; border-radius: 5px; background: #EDF1FD; margin-bottom: 9px; }
+  .skel-card-row { display: flex; gap: 12px; margin-top: 16px; }
+  .skel-card { flex: 1; height: 108px; border-radius: 12px; background: linear-gradient(135deg, #F2F5FF, #FDF2F8); border: 1px solid #E4E9FA; }
+  .mock-taskbar {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 46px; padding-left: 160px;
+    background: rgba(255, 255, 255, 0.74); backdrop-filter: blur(18px); border-top: 1px solid rgba(255, 255, 255, 0.88);
+    display: flex; align-items: center; gap: 12px;
+  }
+  .tb-app { width: 28px; height: 28px; border-radius: 7px; background: rgba(77, 107, 244, 0.16); border: 1px solid rgba(77, 107, 244, 0.22); }
+  .tb-app.active { background: linear-gradient(135deg, #4D6BF4, #9E82FF); }
+  .desktop-float-tag {
+    position: absolute; left: 24px; top: 22px; z-index: 4; display: inline-flex; align-items: center; gap: 8px;
+    padding: 8px 15px; border-radius: 999px; font-size: 14px; font-weight: 700; color: #24315D;
+    background: rgba(255, 255, 255, 0.92); border: 1px solid rgba(255, 255, 255, 0.98); box-shadow: 0 10px 24px rgba(24, 34, 78, 0.12);
+  }
+
+  #pet-ctx-menu {
+    left: 142px; top: 374px; width: 248px; z-index: 38; padding: 7px; border-radius: 12px;
+    background: rgba(252, 253, 255, 0.96); backdrop-filter: blur(24px);
+    border: 1px solid rgba(95, 124, 245, 0.22); box-shadow: 0 20px 46px rgba(24, 34, 78, 0.20), 0 4px 12px rgba(24, 34, 78, 0.08);
+    font-size: 14.5px; font-weight: 600; color: #232D52;
+  }
+  .ctx-hdr { padding: 5px 11px 7px; font-size: 11.5px; font-weight: 700; color: #7A85B0; }
+  .ctx-item { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-radius: 7px; }
+  .ctx-item.hi { background: rgba(95, 124, 245, 0.14); color: #223482; font-weight: 700; }
+  .ctx-sep { height: 1px; background: rgba(95, 124, 245, 0.14); margin: 5px 8px; }
+  .ctx-arr { color: #8A94BC; font-size: 13px; }
+
+  /* Real #dsc-pet-panel + Companion TTS & Controls Column */
+  #act3-pet-panel { left: 1132px; top: 162px; width: 324px; height: 836px; display: flex; flex-direction: column; }
+  .dsc-pet-panel {
+    flex: 1; width: 100%; padding: 24px 24px 22px; border-radius: 20px;
+    background: #fffffff7; color: var(--dsc-navy); border: 2px solid var(--dsc-blue-soft);
+    box-shadow: 0 18px 42px rgba(95, 124, 245, 0.18), 0 4px 12px rgba(32, 46, 102, 0.05);
+    font-size: 15.5px; font-weight: 600; display: flex; flex-direction: column; justify-content: space-between;
+  }
+  .dsc-panel-head { display: flex; align-items: center; justify-content: space-between; }
+  .dsc-panel-head strong { font-size: 20px; font-weight: 800; }
+  .dsc-panel-close { width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: #eef1ff; color: #4a5aa0; font-size: 19px; font-weight: 700; }
+  .dsc-panel-sec { padding: 14px 0; border-top: 1px solid #e3e8ff; }
+  .dsc-panel-sec.first { border-top: 0; padding-top: 4px; }
+  .dsc-panel-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 10px; }
+  .dsc-panel-row small { color: #8b96c4; font-size: 13px; font-weight: 500; margin-left: 4px; }
+  .dsc-panel-row output { color: #5f6fae; font-variant-numeric: tabular-nums; font-weight: 700; }
+  .dsc-slider-track { position: relative; height: 6px; border-radius: 999px; background: #dfe5ff; }
+  .dsc-slider-fill { width: 34%; height: 100%; border-radius: 999px; background: #8fa6ff; }
+  .dsc-slider-dot { position: absolute; left: 34%; top: 50%; width: 16px; height: 16px; border-radius: 50%; background: #5f7cf5; border: 2.5px solid #fff; transform: translate(-50%, -50%); box-shadow: 0 2px 8px rgba(95, 124, 245, 0.40); }
+  .dsc-panel-sub { margin-bottom: 8px; font-size: 14px; font-weight: 700; color: #5f6fae; }
+  .dsc-check-row { display: flex; align-items: center; gap: 10px; padding: 7px 9px; border-radius: 9px; font-size: 15.5px; color: var(--dsc-navy); }
+  .dsc-check-row.active-hl { background: rgba(95, 124, 245, 0.14); color: #24368A; font-weight: 700; }
+  .dsc-cb { width: 17px; height: 17px; border-radius: 4px; border: 1.8px solid #9aa8dc; background: #fff; display: grid; place-items: center; flex: none; }
+  .dsc-cb.checked { background: #5f7cf5; border-color: #5f7cf5; color: #fff; }
+  .dsc-rb { width: 17px; height: 17px; border-radius: 50%; border: 1.8px solid #9aa8dc; background: #fff; display: grid; place-items: center; flex: none; }
+  .dsc-rb.checked { border-color: #5f7cf5; }
+  .dsc-rb.checked::after { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #5f7cf5; }
+  .dsc-panel-btn { width: 100%; padding: 11px 12px; border-radius: 11px; background: #eef1ff; color: #4a5aa0; font-size: 15px; font-weight: 700; text-align: center; }
+
+  #act3-side-cards { left: 1478px; top: 162px; width: 342px; height: 836px; display: flex; flex-direction: column; justify-content: space-between; gap: 18px; }
+  .a3-card { flex: 1; border-radius: 22px; padding: 24px 24px; display: flex; flex-direction: column; justify-content: center; gap: 12px; }
+  .a3-kicker { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; font-weight: 800; color: var(--cobalt); letter-spacing: 0.02em; }
+  .a3-title { font-size: 20px; font-weight: 800; color: var(--ink); letter-spacing: -0.02em; }
+  .a3-desc { font-size: 14.5px; font-weight: 500; color: var(--ink-2); line-height: 1.54; }
+  .a3-kv-list { display: flex; flex-direction: column; gap: 9px; margin-top: 4px; }
+  .a3-kv { display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 600; color: #2D3964; }
+  .kbd-tag {
+    font-family: var(--font-mono); font-size: 12.5px; font-weight: 700; color: #3D4E99;
+    background: #EEF2FF; border: 1px solid rgba(77, 107, 244, 0.24); padding: 4px 10px; border-radius: 8px;
+  }
+  .tts-wave { display: flex; align-items: center; gap: 5px; height: 28px; margin-top: 2px; }
+  .tts-bar { width: 5px; border-radius: 999px; background: linear-gradient(180deg, #5f7cf5, #ff8fbd); }
+  .demo-step-pill {
+    padding: 10px 14px; border-radius: 13px; font-size: 14px; font-weight: 700;
+    background: rgba(95, 124, 245, 0.10); color: #3A4B8C; border: 1.5px solid transparent;
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .demo-step-pill.on { background: #5f7cf5; color: #fff; box-shadow: 0 8px 20px rgba(95, 124, 245, 0.28); }
+
+  /* ===== ACT 4: REAL DSH PLUGIN SETTINGS (26 - 36s) ===== */
+  #act4-settings {
+    left: 100px; top: 162px; width: 1120px; height: 836px; border-radius: 26px; padding: 28px 32px;
+    display: flex; flex-direction: column; gap: 20px;
+  }
+  .a4-top {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-bottom: 18px; border-bottom: 1px solid rgba(95, 124, 245, 0.16);
+  }
+  .a4-title-wrap { display: flex; align-items: center; gap: 14px; }
+  .a4-plugin-id { font-size: 23px; font-weight: 800; color: var(--dsc-navy); letter-spacing: -0.025em; }
+  .a4-badge {
+    font-family: var(--font-mono); font-size: 13px; font-weight: 700; color: var(--cobalt);
+    background: #EEF2FF; padding: 5px 12px; border-radius: 999px;
+  }
+  .a4-grid { flex: 1; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; }
+  .a4-col { display: flex; flex-direction: column; justify-content: space-between; gap: 14px; }
+  .a4-col.left { justify-content: flex-start; gap: 18px; }
+  .a4-col.right { border-left: 1px solid rgba(95, 124, 245, 0.14); padding-left: 28px; }
+
+  .ps-sec { display: flex; flex-direction: column; gap: 12px; }
+  .ps-sec.div { padding-top: 16px; border-top: 1px solid rgba(95, 124, 245, 0.14); }
+  .ps-sec-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .ps-sec-head strong { font-size: 18px; font-weight: 800; color: var(--dsc-navy); }
+  .ps-btn-row { display: flex; gap: 8px; }
+  .ps-btn {
+    padding: 7px 14px; border-radius: 10px; font-size: 13.5px; font-weight: 700;
+    border: 1.5px solid rgba(95, 124, 245, 0.24); background: #fff; color: #3E4C80; white-space: nowrap;
+  }
+  .ps-btn.primary { background: #5f7cf5; border-color: #5f7cf5; color: #fff; box-shadow: 0 6px 16px rgba(95, 124, 245, 0.28); }
+  .ps-btn.press { transform: scale(0.94); filter: brightness(0.92); }
+  .ps-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; font-weight: 600; color: #2E3963; }
+  .ps-field-lbl { font-size: 14px; font-weight: 700; color: #364370; margin-bottom: 6px; }
+  .ps-select {
+    display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-radius: 11px;
+    background: #fff; border: 1.5px solid rgba(95, 124, 245, 0.24); font-size: 14px; font-weight: 600; color: #24305A;
+  }
+  .ps-select.hi { border-color: #5f7cf5; background: #F5F7FF; }
+  .ps-num-box {
+    width: 66px; padding: 5px 10px; border-radius: 9px; background: #fff;
+    border: 1.5px solid rgba(95, 124, 245, 0.24); text-align: center;
+    font-family: var(--font-mono); font-size: 14px; font-weight: 700; color: var(--dsc-navy); font-variant-numeric: tabular-nums;
+  }
+  .ps-num-box.hi { border-color: #5f7cf5; background: #F5F7FF; color: var(--cobalt); }
+  .ps-switch { width: 40px; height: 22px; border-radius: 999px; background: #CFD7F2; position: relative; flex: none; }
+  .ps-switch::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; }
+  .ps-switch.on { background: #5f7cf5; }
+  .ps-switch.on::after { left: 21px; }
+  .ps-status {
+    display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700;
+    color: var(--mint); background: rgba(18, 165, 130, 0.10); padding: 8px 12px; border-radius: 10px;
+  }
+  .ps-hint { font-size: 13px; font-weight: 500; color: #67739E; line-height: 1.48; }
+
+  /* macOS Explicit Opt-in Test Callout Box (Option 1 #42) */
+  .macos-box {
+    padding: 16px 18px; border-radius: 16px;
+    background: linear-gradient(135deg, rgba(95, 124, 245, 0.08), rgba(255, 143, 189, 0.07));
+    border: 1.5px solid rgba(95, 124, 245, 0.22);
+    display: flex; flex-direction: column; gap: 10px;
+  }
+  .macos-box-top { display: flex; align-items: center; justify-content: space-between; font-size: 14px; font-weight: 800; color: var(--dsc-navy); }
+  .macos-btn {
+    align-self: flex-start; padding: 8px 14px; border-radius: 10px; font-size: 13.5px; font-weight: 700;
+    background: #fff; border: 1.5px solid rgba(95, 124, 245, 0.34); color: #30428A;
+    box-shadow: 0 4px 12px rgba(95, 124, 245, 0.10);
+  }
+
+  /* ===== ACT 5: DARK MODE TELEMETRY FINALE (36 - 46s) ===== */
+  #s5-bento { left: 100px; top: 162px; width: 1104px; display: grid; grid-template-columns: 1fr 1fr; gap: 22px; }
+  .perf-card { border-radius: 26px; padding: 28px 30px; display: flex; flex-direction: column; justify-content: space-between; }
+  .perf-card.tall { height: 318px; }
+  .perf-card.short { height: 266px; }
+  .perf-eyebrow { display: flex; align-items: center; justify-content: space-between; font-size: 15px; font-weight: 700; color: #9DAAD6; }
+  .save-badge {
+    display: inline-flex; align-items: center; padding: 5px 12px; border-radius: 999px;
+    font-size: 13.5px; font-weight: 800; color: #42E8BA; background: rgba(52, 217, 174, 0.14);
+    border: 1px solid rgba(52, 217, 174, 0.28); font-variant-numeric: tabular-nums;
+  }
+  .save-badge.indigo { color: #A9B8FF; background: rgba(112, 136, 255, 0.16); border-color: rgba(143, 164, 255, 0.30); }
+  .perf-hero-num { display: flex; align-items: baseline; gap: 12px; margin: 12px 0 8px; font-variant-numeric: tabular-nums; }
+  .num-dim { font-size: 32px; font-weight: 700; color: #6B77A3; text-decoration: line-through; text-decoration-color: rgba(238, 124, 168, 0.65); text-decoration-thickness: 2.5px; }
+  .num-arrow { font-size: 28px; font-weight: 700; color: #6B77A3; }
+  .num-main { font-size: 56px; font-weight: 800; letter-spacing: -0.04em; color: #FFFFFF; line-height: 1.05; }
+  .num-main.mint { background: linear-gradient(95deg, #4AF0C3 0%, #8EA8FF 100%); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .num-unit { font-size: 24px; font-weight: 700; color: #A6B4E2; }
+  .bar-stack { display: flex; flex-direction: column; gap: 10px; margin-top: 8px; }
+  .bar-row { display: flex; align-items: center; gap: 12px; font-size: 13.5px; font-weight: 600; color: #9CA9D4; }
+  .bar-label { width: 92px; flex: none; }
+  .bar-track { flex: 1; height: 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+  .bar-fill-orig { height: 100%; width: 100%; border-radius: 999px; background: rgba(139, 152, 198, 0.45); }
+  .bar-fill-save { height: 100%; width: 34%; border-radius: 999px; background: linear-gradient(90deg, #34D9AE, #6E8BFF); box-shadow: 0 0 14px rgba(52, 217, 174, 0.45); }
+  .bar-val { width: 68px; text-align: right; font-family: var(--font-mono); font-size: 13px; color: #D7E0FF; font-variant-numeric: tabular-nums; }
+  .zero-rows { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+  .zero-row {
+    display: flex; align-items: center; justify-content: space-between; padding: 10px 14px; border-radius: 13px;
+    background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(150, 174, 255, 0.12); font-size: 15px; font-weight: 600; color: #D9E2FF;
+  }
+  .zero-row span:last-child { font-family: var(--font-mono); font-size: 13.5px; font-weight: 700; color: #42E8BA; }
+  .perf-desc { font-size: 14.5px; font-weight: 500; color: #9CAAD6; line-height: 1.5; }
+  .fps-pills { display: flex; gap: 10px; margin-top: 10px; }
+  .fps-pill {
+    flex: 1; padding: 9px 12px; border-radius: 12px; background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(150, 174, 255, 0.14); font-size: 14px; font-weight: 700; color: #B4C1EC; text-align: center;
+  }
+  .fps-pill.lit { background: rgba(77, 107, 244, 0.22); border-color: rgba(126, 150, 255, 0.55); color: #FFFFFF; }
+
+  #s5-cta {
+    left: 100px; top: 790px; width: 1104px; height: 208px; border-radius: 26px; padding: 28px 34px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    background: linear-gradient(125deg, rgba(77, 107, 244, 0.22) 0%, rgba(25, 31, 56, 0.88) 46%, rgba(52, 217, 174, 0.12) 100%);
+    border: 1px solid rgba(143, 164, 255, 0.28);
+    box-shadow: 0 26px 60px rgba(4, 7, 18, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  }
+  .cta-top { display: flex; align-items: center; justify-content: space-between; }
+  .cta-title { font-size: 27px; font-weight: 800; letter-spacing: -0.025em; color: #FFFFFF; }
+  .cta-sub { margin-top: 5px; font-size: 16.5px; font-weight: 500; color: #B6C3EE; }
+  .cta-repo {
+    display: inline-flex; align-items: center; gap: 10px; padding: 11px 18px; border-radius: 14px;
+    background: rgba(11, 15, 28, 0.72); border: 1px solid rgba(150, 174, 255, 0.24);
+    font-family: var(--font-mono); font-size: 14.5px; font-weight: 600; color: #DAE3FF;
+  }
+  .cta-bottom {
+    display: flex; align-items: center; justify-content: space-between;
+    padding-top: 14px; border-top: 1px solid rgba(150, 174, 255, 0.14); font-size: 14.5px; font-weight: 600; color: #97A6D4;
+  }
+  .beta-note {
+    display: inline-flex; align-items: center; gap: 8px; padding: 6px 14px; border-radius: 999px;
+    background: rgba(255, 255, 255, 0.07); border: 1px solid rgba(150, 174, 255, 0.20);
+    color: #D2DCFF; font-size: 14px; font-weight: 700;
+  }
+</style>
+</head>
 <body>
-<div id="dots" class="abs"></div>
-<div id="b1" class="abs blob" style="width:620px;height:620px;background:#c9c2ff;left:-120px;top:-160px"></div>
-<div id="b2" class="abs blob" style="width:560px;height:560px;background:#ffd0e4;right:-140px;bottom:-180px"></div>
-<div id="b3" class="abs blob" style="width:420px;height:420px;background:#c6ecff;left:780px;top:640px"></div>
+  <div id="bg-light" class="abs"></div>
+  <div id="bg-grid-light" class="abs"></div>
+  <div id="bg-dark" class="abs"></div>
+  <div id="bg-grid-dark" class="abs"></div>
 
-<!-- Harness 창 (캐릭터보다 아래에 깔림) -->
-<div id="hwin" class="abs win">
-  <div class="tb"><span>☰</span><span>Application</span><span>Edit</span><span class="ctl">—▢✕</span></div>
-  <div class="side"><div class="logo">deepseek<b>HARNESS</b></div><div class="newb">⊕ 새 세션</div>
-    <div class="si">✧ 플러그인</div><div class="si">◷ 자동화 작업</div><div class="sg">작업 공간</div><div class="si">▢ 기본 작업 공간</div><div class="ss">지금 시각 확인</div></div>
-  <div class="main"><img class="wp" src="assets/wallpaper.png">
-    <div class="conv">
-      <div id="umsg" class="umsg">PowerShell로 지금 시각을 확인하고 시간대에 맞는 인사 한마디 해 줘.</div>
-      <div id="proc" class="proc"><span>⚙</span><span id="proct">요청 분석 중</span><span class="sep">·</span><span id="procd">I should use the pwsh tool to check the time.</span></div>
-      <div id="tool" class="tool"><span>▸</span><b>명령 실행</b><code>Get-Date</code><span id="tooln" style="margin-left:auto;color:#8a90b0">실행 중…</span></div>
-      <div id="appr" class="appr"><b>명령을 실행할까요?</b> <span style="color:#8a90b0">pwsh</span> <code>Get-Date</code><div class="bt"><span id="okb" class="b ok">허용</span><span class="b">거부</span></div></div>
-      <div id="ans" class="ans"></div>
+  <div id="orb1" class="abs orb" style="width:580px;height:580px;background:rgba(130,152,255,0.22);left:-120px;top:-140px"></div>
+  <div id="orb2" class="abs orb" style="width:520px;height:520px;background:rgba(240,148,194,0.18);right:-120px;bottom:-140px"></div>
+
+  <div id="char-halo" class="abs" style="left:1120px;top:210px;z-index:12"></div>
+  <div id="pet-floor-shadow" class="abs" style="left:670px;top:928px;z-index:25"></div>
+  <div id="char-wrap" class="abs"></div>
+
+  <!-- ===== FLOATING SPEECH / MUTTER BUBBLES ===== -->
+  <div id="b-hero" class="abs char-bubble" style="left:948px;top:92px;width:362px;--tail-x:78%">
+    안녕하세요! <b>v1.0.0</b>으로<br>더 가볍고 똑똑해졌어요!
+  </div>
+
+  <div id="b-mutter" class="abs char-bubble mutter" style="left:1272px;top:172px;width:548px;--tail-x:54%">
+    <div class="bubble-kicker">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <span>한국어 혼잣말 · Kanana 1.5 2.1B</span>
     </div>
-    <div class="composer"><div id="ctext" class="ctext">메시지를 보내거나 작업을 만드세요. /로 명령, @로 파일이나 대화</div>
-      <div class="crow"><span>＋</span><span>🛡 작업 공간 안에서 수정</span><span class="model">Gemma 4 26B A4B (Mac mini)</span><span id="cbtn" class="cbtn">↑</span></div></div>
+    <div id="mutter-typed" class="bubble-mutter-text">설정 파일에서 포트부터 찾아볼게요…</div>
   </div>
-</div>
 
-<!-- 캐릭터 -->
-<div id="char" class="abs"><div id="shadow" class="abs"></div></div>
-<div id="bubble"></div>
-<svg id="lines" class="abs"></svg>
-
-<!-- 1. 타이틀 -->
-<div id="s1" class="abs" style="inset:0">
-  <div id="s1a" class="abs h1" style="left:120px;top:330px">DeepSeek Harness</div>
-  <div id="s1b" class="abs tag" style="left:126px;top:470px">× DeepSeek짱</div>
-  <div id="s1c" class="abs p" style="left:126px;top:560px;font-size:38px">AI 작업 도구 Harness에 버튜버를 더해 보세요</div>
-</div>
-
-<!-- 2. 살아 있는 움직임 -->
-<div id="s2" class="abs" style="inset:0">
-  <div class="abs sec" id="s2h"><b>01</b><span>자연스러운 움직임</span></div>
-  <div id="c1" class="abs label" style="left:110px;top:250px"><div class="t">👀 시선</div><div class="d">눈이 먼저, 고개가 뒤따라</div></div>
-  <div id="c2" class="abs label" style="left:1430px;top:250px"><div class="t">🐾 귀</div><div class="d">눈썹을 따라 쫑긋</div></div>
-  <div id="c3" class="abs label" style="left:110px;top:520px"><div class="t">💬 입</div><div class="d">말풍선의 모음에 맞춰</div></div>
-  <div id="c4" class="abs label" style="left:1430px;top:600px"><div class="t">🌊 몸 · 머리카락</div><div class="d">물리 엔진에 맞춰 흔들려요</div></div>
-  <div id="st1" class="abs chip" style="left:110px;top:860px"><div class="n" id="n1">0</div><div class="d">Live2D 파라미터</div></div>
-  <div id="st2" class="abs chip" style="left:370px;top:860px"><div class="n" id="n2">0</div><div class="d">물리 설정</div></div>
-  <div id="st3" class="abs chip" style="left:1430px;top:860px"><div class="n">21 → 5</div><div class="d">한글 모음 → 입 모양</div></div>
-</div>
-
-<!-- 3. 작업 상태 (Harness 창 안에서) -->
-<div id="s3" class="abs" style="inset:0">
-  <div class="abs sec" id="s3h" style="top:46px"><b>02</b><span>Harness 작업 흐름에 맞춰 반응</span></div>
-  <div id="flow" class="abs flow"><span class="fc">⏳ 작업 시작</span><span class="ar">›</span><span class="fc">💭 생각 중</span><span class="ar">›</span><span class="fc">🛠️ 도구 사용</span><span class="ar">›</span><span class="fc">💦 승인 대기</span><span class="ar">›</span><span class="fc">💖 완료</span></div>
-  <svg id="cur" class="abs" viewBox="0 0 24 24"><path d="M4 2l16 9-7 2-3 7z" fill="#fff" stroke="#26315e" stroke-width="1.6" stroke-linejoin="round"/></svg>
-</div>
-
-<!-- 4. 립싱크 -->
-<div id="s4" class="abs" style="inset:0">
-  <div class="abs sec" id="s4h"><b>03</b><span>글자에 맞춰 움직이는 입</span></div>
-  <div id="sylrow" class="abs" style="left:110px;top:330px;display:flex;gap:22px">
-    <div class="syl"><div class="c">안</div><div class="v">ㅏ · A</div></div>
-    <div class="syl"><div class="c">녕</div><div class="v">ㅕ · O</div></div>
-    <div class="syl"><div class="c">하</div><div class="v">ㅏ · A</div></div>
-    <div class="syl"><div class="c">세</div><div class="v">ㅔ · E</div></div>
-    <div class="syl"><div class="c">요</div><div class="v">ㅛ · O</div></div>
+  <div id="b-wait" class="abs char-bubble" style="left:1290px;top:186px;width:516px;--tail-x:52%">
+    확인이 필요해요! 한 번 봐 주세요
   </div>
-  <div id="vowrow" class="abs" style="left:130px;top:620px;display:flex;gap:26px">
-    <div class="vow">A</div><div class="vow">I</div><div class="vow">U</div><div class="vow">E</div><div class="vow">O</div>
+
+  <div id="b-done" class="abs char-bubble" style="left:1374px;top:186px;width:348px;--tail-x:52%;text-align:center">
+    포트 8188 확인, 다 했어요!
   </div>
-  <div id="s4d" class="abs p" style="left:132px;top:760px;line-height:1.5">말풍선 글자를 한 자씩 읽고<br>모음에 맞춰 입을 움직여요. 문장부호에서는 잠깐 쉬어요.<br>영어도 a · e · i · o · u에 맞춰 움직여요.</div>
-</div>
 
-<!-- 5. 터치와 시선 -->
-<div id="s5" class="abs" style="inset:0">
-  <div class="abs sec" id="s5h"><b>04</b><span>터치하고 눈을 맞춰 보세요</span></div>
-  <div id="l1" class="abs label" style="left:1260px;top:300px;border-left-color:var(--pink)"><div class="t">🤚 머리를 쓰다듬으면</div><div class="d">부끄러워하며 눈웃음</div></div>
-  <div id="l2" class="abs label" style="left:1260px;top:560px;border-left-color:var(--mint)"><div class="t">🖱️ 마우스를 움직이면</div><div class="d">눈과 고개가 따라와요</div></div>
-  <svg id="hand" class="abs" viewBox="0 0 24 24"><path d="M9 11V5.5a1.5 1.5 0 0 1 3 0V10m0-1.5a1.5 1.5 0 0 1 3 0V11m0-1a1.5 1.5 0 0 1 3 0v4.5c0 3.6-2.4 6.5-6 6.5h-.6c-2 0-3.5-.8-4.6-2.3L4.3 14.8a1.5 1.5 0 0 1 2.3-1.9L9 15" fill="#fff" stroke="#26315e" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>
-  <div id="ring" class="abs ring"></div>
-  <div id="dot" class="abs"></div>
-</div>
+  <div id="b-settings" class="abs char-bubble" style="left:1278px;top:174px;width:542px;--tail-x:54%">
+    절약 프리셋 한 번이면 가볍게,<br>기본값 호환은 그대로 지켜요!
+  </div>
 
-<!-- 5. Harness 장점 -->
-<div id="s7" class="abs" style="inset:0">
-  <div class="abs sec" id="s7h"><b>05</b><span>Harness로 이런 일을 할 수 있어요</span></div>
-  <div id="f0" class="abs ft" style="left:90px;top:236px"><div class="ic">🧠</div><div class="t">모델 자유 선택</div><div class="d">DeepSeek API부터<br>내 로컬 서버까지</div></div>
-  <div id="f1" class="abs ft" style="left:372px;top:236px"><div class="ic">🛠️</div><div class="t">명령 실행·파일 편집</div><div class="d">명령 실행 · 파일 편집<br>· 코드 검색</div></div>
-  <div id="f2" class="abs ft" style="left:654px;top:236px"><div class="ic">🌐</div><div class="t">웹 검색</div><div class="d">최신 정보는<br>직접 찾아보고 읽기</div></div>
-  <div id="f3" class="abs ft" style="left:936px;top:236px"><div class="ic">👥</div><div class="t">하위 에이전트</div><div class="d">큰 작업을 나눠<br>동시에 처리 · 워크플로</div></div>
-  <div id="f4" class="abs ft" style="left:90px;top:500px"><div class="ic">🛡️</div><div class="t">승인 · 샌드박스</div><div class="d">위험한 작업은<br>먼저 묻고 실행</div></div>
-  <div id="f5" class="abs ft" style="left:372px;top:500px"><div class="ic">⏰</div><div class="t">자동화 작업</div><div class="d">정해진 시간에<br>알아서 실행</div></div>
-  <div id="f6" class="abs ft" style="left:654px;top:500px"><div class="ic">📄</div><div class="t">오피스 문서</div><div class="d">Word · Excel · PPT 작성<br>PDF로 내보내기</div></div>
-  <div id="f7" class="abs ft" style="left:936px;top:500px"><div class="ic">🔌</div><div class="t">플러그인 · MCP</div><div class="d">스킬과 플러그인으로<br>필요한 기능을 추가</div></div>
-  <div id="oss" class="abs oss" style="left:90px;top:790px">MIT 오픈소스 · 데스크톱 앱 + 명령줄(CLI)</div>
-</div>
+  <div id="b-outro" class="abs char-bubble dark" style="left:1296px;top:164px;width:524px;--tail-x:50%">
+    <div style="font-size:13.5px;font-weight:700;color:#42E8BA;margin-bottom:5px;letter-spacing:0.01em">v1.0.0 READY</div>
+    가볍고 빨라진 DeepSeek쟝, 지금 함께 써요!
+  </div>
 
-<!-- 6. 엔딩 -->
-<div id="s6" class="abs" style="inset:0">
-  <div id="e1" class="abs h1" style="left:110px;top:120px;font-size:92px">DeepSeek Harness</div>
-  <div id="e2" class="abs tag" style="left:116px;top:240px">× DeepSeek짱</div>
-  <div id="k1" class="abs card" style="left:110px;top:510px"><div class="ic"><span style="display:inline-grid;place-items:center;width:64px;height:64px;border-radius:18px;background:#5b5bd6;color:#fff;font-size:38px;font-weight:800">가</span></div><div class="t">한국어 화면</div><div class="d">메뉴부터 환영 창까지<br>모두 한국어로</div></div>
-  <div id="k2" class="abs card" style="left:530px;top:380px"><div class="ic">🖥️</div><div class="t">로컬 모델 연결</div><div class="d">llama.cpp 같은 내 서버를<br>그대로 연결</div></div>
-  <div id="k3" class="abs card" style="left:530px;top:640px"><div class="ic">📦</div><div class="t">설치 없이 실행</div><div class="d">압축을 풀면 바로 실행<br>설정도 같은 폴더에</div></div>
-</div>
+  <!-- ================= ACT 1: HERO INTRO (0 - 7s) ================= -->
+  <div id="act1" class="abs scene-layer">
+    <div id="s1-col" class="abs">
+      <div id="s1-eye" class="hero-eyebrow glass">
+        <span class="hero-ver-tag">v1.0.0</span>
+        <span>DeepSeek Harness 한국어 · Live2D 버튜버 플러그인</span>
+      </div>
+      <h1 id="s1-h1" class="hero-title">
+        DeepSeek쟝
+        <span class="grad">Plugin v1.0.0</span>
+      </h1>
+      <p id="s1-sub" class="hero-sub">
+        AI 워크스페이스에 <strong>살아 숨 쉬는 Live2D 버튜버</strong>와<br>
+        <strong>초경량 한국어 로컬 엔진 · 바깥 전신 펫</strong>을 더하다
+      </p>
+      <div id="s1-cap" class="hero-capsule glass">
+        <span class="cap-item">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#4D6BF4" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          Live2D
+        </span>
+        <span class="cap-sep"></span>
+        <span class="cap-item">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#6C63FF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="m5 8 6 6"/><path d="m4 14 6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="m22 22-5-10-5 10"/><path d="M14 18h6"/></svg>
+          한국어 UI · 혼잣말
+        </span>
+        <span class="cap-sep"></span>
+        <span class="cap-item">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#EE7CA8" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><rect width="18" height="14" x="3" y="4" rx="3"/><path d="M8 20h8"/><path d="M12 18v2"/></svg>
+          바깥 전신 펫
+        </span>
+        <span class="cap-sep"></span>
+        <span class="cap-item">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="#12A582" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/></svg>
+          Rust 2-A
+        </span>
+      </div>
+      <div id="s1-meta" class="hero-meta-row">
+        <span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#4D6BF4" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+          DSH Desktop · Web UI 지원
+        </span>
+        <span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#12A582" stroke-width="2.2"><polyline points="20 6 9 17 4 12"/></svg>
+          기본값 0.10.2 100% 호환 · MIT 오픈소스
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= ACT 2: REAL WINDOWS DSH PASTEL UI & FULL TASK REACTION (7 - 16s) ================= -->
+  <div id="act2" class="abs scene-layer">
+    <div id="s2-head" class="abs scene-head">
+      <div class="scene-head-left">
+        <span class="sec-num">02</span>
+        <span class="sec-title">실시간 작업 반응 &amp; 한국어 혼잣말</span>
+      </div>
+      <div class="head-pill glass">
+        <span class="dot-live"></span>
+        <span>Kanana 1.5 · Rust dsc-helper (4.3 MB)</span>
+      </div>
+    </div>
+
+    <div id="dsh-win" class="abs">
+      <div class="dsh-tb">
+        <span>☰</span><span>Application</span><span>Edit</span>
+        <div class="dsh-tb-ctl"><span>—</span><span>▢</span><span>✕</span></div>
+      </div>
+      <div class="dsh-body">
+        <div class="dsh-side">
+          <div class="dsh-brand">deepseek<b>HARNESS</b></div>
+          <div class="dsh-new-btn">⊕ 새 세션</div>
+          <div class="dsh-si">✧ 플러그인</div>
+          <div class="dsh-si">◷ 자동화 작업</div>
+          <div class="dsh-sg">작업 공간</div>
+          <div class="dsh-si">▢ 기본 작업 공간</div>
+          <div class="dsh-ss">서버 포트 설정 확인</div>
+          <div class="dsh-ss dim">지금 시각 확인</div>
+        </div>
+
+        <div class="dsh-main">
+          <img class="dsh-wp" src="assets/wallpaper.png" alt="">
+          <div class="dsh-conv">
+            <div id="s2-user" class="dsh-umsg">
+              로컬 서버 설정 파일에서 포트 번호를 확인하고, 필요한 명령을 실행해 줘.
+            </div>
+            <div id="s2-proc" class="dsh-proc">
+              <span>⚙</span>
+              <b id="s2-proct">요청 분석 중</b>
+              <span style="color:#b0b6d4">·</span>
+              <span class="en">Checking config/server.yaml to locate the listening port…</span>
+            </div>
+            <div id="s2-tool" class="dsh-tool">
+              <span>▸</span>
+              <b>명령 실행</b>
+              <code>Get-Content config/server.yaml</code>
+              <span id="s2-tool-st" class="dsh-tool-st">실행 중…</span>
+            </div>
+            <div id="s2-appr" class="dsh-appr">
+              <div class="dsh-appr-head">
+                <b>명령을 실행할까요?</b>
+                <span style="color:#8a90b0;font-size:15.5px">pwsh</span>
+                <code>Get-Content config/server.yaml</code>
+              </div>
+              <div class="dsh-appr-btns">
+                <span id="s2-okb" class="dsh-btn ok">허용</span>
+                <span class="dsh-btn">거부</span>
+              </div>
+            </div>
+            <div id="s2-ans" class="dsh-ans">
+              <b>config/server.yaml</b>에서 바인딩 포트 <b>8188</b>을 확인했어요. 로컬 서버가 정상 응답 중입니다.
+            </div>
+          </div>
+
+          <div id="s2-flow" class="dsh-flow-bar">
+            <span id="df0" class="df-pill">생각 중 · 한국어 혼잣말</span>
+            <span class="df-sep">›</span>
+            <span id="df1" class="df-pill">도구 실행</span>
+            <span class="df-sep">›</span>
+            <span id="df2" class="df-pill">승인 대기 (식은땀)</span>
+            <span class="df-sep">›</span>
+            <span id="df3" class="df-pill">완료 (하트 눈)</span>
+          </div>
+
+          <div class="dsh-composer">
+            <div class="dsh-comp-ph">메시지를 보내거나 작업을 만드세요. /로 명령, @로 파일이나 대화</div>
+            <div class="dsh-comp-row">
+              <span style="font-size:18px">＋</span>
+              <span style="display:inline-flex;align-items:center;gap:6px">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5a6390" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+                작업 공간 안에서 수정
+              </span>
+              <span class="dsh-comp-model">Gemma 4 26B A4B (Local)</span>
+              <span class="dsh-send-btn">↑</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= ACT 3: FULL-BODY OUTSIDE PET + #dsc-pet-panel + LIVE OUTFIT/CHIBI + TTS (16 - 26s) ================= -->
+  <div id="act3" class="abs scene-layer">
+    <div id="s3-head" class="abs scene-head">
+      <div class="scene-head-left">
+        <span class="sec-num">03</span>
+        <span class="sec-title">바깥 전신 펫 &amp; 실시간 커스터마이징</span>
+      </div>
+      <div class="head-pill glass">
+        <span class="dot-live"></span>
+        <span>우클릭 메뉴 · 펫 설정 패널 · 말풍선 TTS</span>
+      </div>
+    </div>
+
+    <div id="desktop-stage" class="abs">
+      <div class="desktop-float-tag">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#4D6BF4" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M9 3v18"/></svg>
+        <span>다른 앱 위 항상 표시 · 클릭 통과 · 전신 펫 (Tauri v2)</span>
+      </div>
+      <div class="bg-apps-wrap">
+        <div class="mock-ide">
+          <div class="mock-ide-bar">
+            <span>app.rs — dsc-pet-native (Tauri v2)</span>
+            <span style="letter-spacing:10px">— ▢ ✕</span>
+          </div>
+          <div class="mock-ide-code">
+            <div><span class="c-cm">// Transparent always-on-top full-body desktop pet</span></div>
+            <div><span class="c-kw">let</span> win = WebviewWindowBuilder::<span class="c-fn">new</span>(app, <span class="c-str">"pet"</span>)</div>
+            <div>&nbsp;&nbsp;.<span class="c-fn">transparent</span>(<span class="c-kw">true</span>)</div>
+            <div>&nbsp;&nbsp;.<span class="c-fn">decorations</span>(<span class="c-kw">false</span>)</div>
+            <div>&nbsp;&nbsp;.<span class="c-fn">always_on_top</span>(<span class="c-kw">true</span>)</div>
+            <div>&nbsp;&nbsp;.<span class="c-fn">skip_taskbar</span>(<span class="c-kw">true</span>)?;</div>
+          </div>
+        </div>
+        <div class="mock-browser">
+          <div class="mock-br-bar"><div class="mock-url">https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR</div></div>
+          <div class="mock-br-body">
+            <div class="skel-h"></div>
+            <div class="skel-l" style="width:86%"></div>
+            <div class="skel-l" style="width:72%"></div>
+            <div class="skel-card-row"><div class="skel-card"></div><div class="skel-card"></div></div>
+          </div>
+        </div>
+      </div>
+      <div class="mock-taskbar">
+        <div class="tb-app"></div><div class="tb-app"></div><div class="tb-app active"></div><div class="tb-app"></div>
+      </div>
+    </div>
+
+    <div id="pet-ctx-menu" class="abs">
+      <div class="ctx-hdr">펫 창 우클릭 메뉴</div>
+      <div class="ctx-item hi"><span>설정…</span></div>
+      <div class="ctx-item"><span>크기 <small style="color:#7A85B0;font-weight:500">100%</small></span><span class="ctx-arr">▸</span></div>
+      <div class="ctx-sep"></div>
+      <div class="ctx-item"><span>Harness로 돌아가기</span></div>
+      <div class="ctx-item"><span>캐릭터 잠시 숨기기</span></div>
+      <div class="ctx-sep"></div>
+      <div class="ctx-item"><span>소품·옷</span><span class="ctx-arr">▸</span></div>
+      <div class="ctx-item"><span>체형</span><span class="ctx-arr">▸</span></div>
+    </div>
+
+    <div id="act3-pet-panel" class="abs">
+      <div class="dsc-pet-panel">
+        <div class="dsc-panel-head"><strong>설정</strong><span class="dsc-panel-close">×</span></div>
+        <div class="dsc-panel-sec first">
+          <div class="dsc-panel-row"><span>크기 <small>기본 대비</small></span><output>100%</output></div>
+          <div class="dsc-slider-track"><div class="dsc-slider-fill"></div><div class="dsc-slider-dot"></div></div>
+        </div>
+        <div class="dsc-panel-sec">
+          <div class="dsc-panel-sub">소품·옷</div>
+          <div id="row-glasses" class="dsc-check-row"><span id="cb-glasses" class="dsc-cb"></span><span>뿔테 안경</span></div>
+          <div class="dsc-check-row"><span class="dsc-cb"></span><span>외눈 안경</span></div>
+          <div class="dsc-check-row"><span class="dsc-cb"></span><span>치마 길이 바꾸기</span></div>
+          <div class="dsc-check-row"><span class="dsc-cb"></span><span>상의 바꾸기</span></div>
+          <div class="dsc-check-row"><span class="dsc-cb"></span><span>신발 벗기</span></div>
+          <div class="dsc-check-row"><span class="dsc-cb"></span><span>꼬리 숨기기</span></div>
+          <div class="dsc-check-row"><span class="dsc-cb"></span><span>동물귀 숨기기</span></div>
+        </div>
+        <div class="dsc-panel-sec">
+          <div class="dsc-panel-sub">체형</div>
+          <div id="row-body-def" class="dsc-check-row"><span id="rb-def" class="dsc-rb checked"></span><span>기본 체형</span></div>
+          <div class="dsc-check-row"><span class="dsc-rb"></span><span>체형 1</span></div>
+          <div id="row-body-chibi" class="dsc-check-row"><span id="rb-chibi" class="dsc-rb"></span><span>체형 2 (꼬마)</span></div>
+        </div>
+        <div class="dsc-panel-sec" style="padding-bottom:0">
+          <div class="dsc-panel-btn">캐릭터 잠시 숨기기</div>
+        </div>
+      </div>
+    </div>
+
+    <div id="act3-side-cards" class="abs">
+      <div class="a3-card glass">
+        <div class="a3-kicker">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>
+          <span>LIVE CUSTOMIZATION</span>
+        </div>
+        <div class="a3-title">소품 · 체형 즉시 전환</div>
+        <div id="step-glasses" class="demo-step-pill"><span>1. 뿔테 안경 착용</span><span>key11</span></div>
+        <div id="step-chibi" class="demo-step-pill"><span>2. 체형 2 (꼬마) 전환</span><span>꼬마 산책</span></div>
+      </div>
+
+      <div class="a3-card glass">
+        <div class="a3-kicker">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8"/></svg>
+          <span>OUTSIDE PET CONTROLS</span>
+        </div>
+        <div class="a3-title">자유로운 데스크톱 펫</div>
+        <div class="a3-kv-list">
+          <div class="a3-kv"><span>내보내기 · 돌아오기</span><span class="kbd-tag">Ctrl+Shift+P</span></div>
+          <div class="a3-kv"><span>어깨 1초 꾹 · 드래그</span><span style="color:var(--cobalt);font-weight:700">도킹 복귀</span></div>
+          <div class="a3-kv"><span>모니터 경계 꼬마 산책</span><span style="color:var(--mint);font-weight:700">자동 복구</span></div>
+        </div>
+      </div>
+
+      <div class="a3-card glass">
+        <div class="a3-kicker">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>
+          <span>말풍선 TTS · 옵트인</span>
+        </div>
+        <div class="a3-title">말풍선 음성 &amp; 립싱크</div>
+        <div class="a3-desc">OpenAI 호환 /audio/speech 스트리밍 재생과 소리 크기(RMS) 연동 립싱크 (기본 꺼짐).</div>
+        <div class="tts-wave">
+          <span class="tts-bar" style="height:10px"></span><span class="tts-bar" style="height:22px"></span>
+          <span class="tts-bar" style="height:15px"></span><span class="tts-bar" style="height:26px"></span>
+          <span class="tts-bar" style="height:18px"></span><span class="tts-bar" style="height:12px"></span>
+          <span class="tts-bar" style="height:24px"></span><span class="tts-bar" style="height:14px"></span>
+          <span style="margin-left:auto;font-family:var(--font-mono);font-size:12px;font-weight:700;color:#5f7cf5">dsh-tts 내장</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= ACT 4: REAL DSH PLUGIN SETTINGS (성능·절약 + OPTION 1 NATIVE) (26 - 36s) ================= -->
+  <div id="act4" class="abs scene-layer">
+    <div id="s4-head" class="abs scene-head">
+      <div class="scene-head-left">
+        <span class="sec-num">04</span>
+        <span class="sec-title">실제 DSH 플러그인 설정 — 성능·절약 &amp; Rust 2-A</span>
+      </div>
+      <div class="head-pill glass">
+        <span class="dot-live"></span>
+        <span>Windows 기본 자동 · macOS 테스트 버튼</span>
+      </div>
+    </div>
+
+    <div id="act4-settings" class="abs glass">
+      <div class="a4-top">
+        <div class="a4-title-wrap">
+          <span class="a4-plugin-id">deepseek-harness-kr</span>
+          <span class="a4-badge">플러그인 설정 · v1.0.0</span>
+        </div>
+        <span style="font-size:14px;font-weight:600;color:#66729D">설정은 바꾸는 즉시 저장되고 적용됩니다</span>
+      </div>
+
+      <div class="a4-grid">
+        <!-- Left column: 성능 및 절약 + 절전 -->
+        <div class="a4-col left">
+          <div class="ps-sec">
+            <div class="ps-sec-head">
+              <strong>성능 및 절약</strong>
+              <div class="ps-btn-row">
+                <span id="btn-eco" class="ps-btn primary">절약 권장값 적용</span>
+                <span class="ps-btn">기본값 복원</span>
+              </div>
+            </div>
+            <div class="ps-hint">기본값은 0.10.2와 같습니다. 원클릭으로 절약 권장값을 적용하거나 항목별로 조절하세요.</div>
+          </div>
+
+          <div class="ps-sec" style="gap:13px">
+            <div class="ps-row">
+              <span>바깥 펫 창 백그라운드 미리 띄우기</span>
+              <span id="cb-prewarm" class="dsc-cb checked"></span>
+            </div>
+            <div class="ps-row">
+              <span>펫 창 숨김 후 자동 종료 (분, 0 = 유지)</span>
+              <span id="num-pet-idle" class="ps-num-box">0</span>
+            </div>
+            <div>
+              <div class="ps-field-lbl">Live2D 텍스처 품질</div>
+              <div id="sel-tex" class="ps-select">
+                <span id="sel-tex-txt">원본 (4K · 기본)</span>
+                <span style="color:#7A85B0">▾</span>
+              </div>
+            </div>
+            <div>
+              <div class="ps-field-lbl">렌더 해상도 상한</div>
+              <div id="sel-res" class="ps-select">
+                <span id="sel-res-txt">선명 (기본 · 1.5×)</span>
+                <span style="color:#7A85B0">▾</span>
+              </div>
+            </div>
+            <div>
+              <div class="ps-field-lbl">프레임 제한 (FPS)</div>
+              <div id="sel-fps" class="ps-select">
+                <span id="sel-fps-txt">제한 없음 (기본 · 모니터 주사율)</span>
+                <span style="color:#7A85B0">▾</span>
+              </div>
+            </div>
+            <div class="ps-row">
+              <span>한국어 혼잣말 유휴 자동 언로드 (분)</span>
+              <span id="num-mutter-idle" class="ps-num-box">0</span>
+            </div>
+          </div>
+
+          <div class="ps-sec div" style="margin-top:auto">
+            <div class="ps-row">
+              <span><b>절전</b> · 입력이 없으면 잠시 쉬기 (1분)</span>
+              <span class="ps-switch on"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right column: Option 1 Native Engine Controls (#42) -->
+        <div class="a4-col right">
+          <div class="ps-sec">
+            <div class="ps-sec-head">
+              <strong>한국어 혼잣말 (로컬 LLM)</strong>
+              <span class="ps-switch on"></span>
+            </div>
+            <div>
+              <div class="ps-field-lbl">실행 엔진</div>
+              <div class="ps-select hi">
+                <span>자동 (기본 · Windows Rust 네이티브, macOS 기존 엔진)</span>
+                <span style="color:#7A85B0">▾</span>
+              </div>
+            </div>
+            <div class="ps-status">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>네이티브 엔진(Rust dsc-helper v1.0.0 · 4.3 MB) 활성</span>
+            </div>
+          </div>
+
+          <div class="ps-sec div">
+            <div class="ps-sec-head">
+              <strong>바깥 펫 창 네이티브 엔진 (Tauri v2)</strong>
+            </div>
+            <div class="ps-select hi">
+              <span>자동 (기본 · Windows Rust 네이티브, macOS 기존 엔진)</span>
+              <span style="color:#7A85B0">▾</span>
+            </div>
+            <div class="ps-status">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.8"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>네이티브 펫(Tauri v2 dsc-pet-native) 활성</span>
+            </div>
+          </div>
+
+          <div class="macos-box">
+            <div class="macos-box-top">
+              <span>macOS 네이티브 엔진 안내</span>
+              <span style="font-size:12px;color:#5f7cf5">실패 시 자동 폴백</span>
+            </div>
+            <div class="ps-hint">macOS는 실기 검증 전까지 기본 기존 엔진을 유지합니다. 원하면 설정 버튼으로 직접 테스트할 수 있습니다.</div>
+            <span class="macos-btn">macOS 네이티브 테스트 켜기 (미검증 · 실험)</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= ACT 5: DARK MODE TELEMETRY FINALE (36 - 46s) ================= -->
+  <div id="act5" class="abs scene-layer">
+    <div id="s5-head" class="abs scene-head">
+      <div class="scene-head-left">
+        <span class="sec-num mint">05</span>
+        <span class="sec-title light">v1.0.0 성능 · 절약 엔진</span>
+      </div>
+      <div class="head-pill glass-dark dark">
+        <span class="dot-live mint"></span>
+        <span>원클릭 절약 프리셋 · 기본값 0.10.2 100% 호환</span>
+      </div>
+    </div>
+
+    <div id="s5-bento" class="abs">
+      <div id="p1" class="perf-card tall glass-dark">
+        <div class="perf-eyebrow">
+          <span>Live2D 텍스처 런타임 축소 (2K / 절반)</span>
+          <span class="save-badge">-60 ~ 75% VRAM</span>
+        </div>
+        <div class="perf-hero-num">
+          <span class="num-dim">213</span>
+          <span class="num-arrow">→</span>
+          <span id="vram-num" class="num-main mint">53~85</span>
+          <span class="num-unit">MB</span>
+        </div>
+        <div class="bar-stack">
+          <div class="bar-row">
+            <span class="bar-label">원본 (4K)</span>
+            <div class="bar-track"><div class="bar-fill-orig"></div></div>
+            <span class="bar-val">213 MB</span>
+          </div>
+          <div class="bar-row">
+            <span class="bar-label" style="color:#42E8BA">균형 · 절약</span>
+            <div class="bar-track"><div id="vram-bar" class="bar-fill-save"></div></div>
+            <span class="bar-val" style="color:#42E8BA">53~85 MB</span>
+          </div>
+        </div>
+      </div>
+
+      <div id="p2" class="perf-card tall glass-dark">
+        <div class="perf-eyebrow">
+          <span>온디맨드 기동 · 유휴 자동 해제</span>
+          <span class="save-badge">대기 점유 0 MB</span>
+        </div>
+        <div class="perf-hero-num">
+          <span class="num-main mint">0</span>
+          <span class="num-unit">MB</span>
+          <span style="margin-left:8px;font-size:17px;font-weight:600;color:#9CAAD6">미사용 시 완전 반환</span>
+        </div>
+        <div class="zero-rows">
+          <div class="zero-row"><span>바깥 펫 창 · 온디맨드 / 유휴 종료</span><span>0 MB</span></div>
+          <div class="zero-row"><span>한국어 로컬 LLM · 유휴 자동 언로드</span><span>0 MB</span></div>
+        </div>
+      </div>
+
+      <div id="p3" class="perf-card short glass-dark">
+        <div class="perf-eyebrow">
+          <span>적응형 프레임 · 렌더 해상도 상한</span>
+          <span class="save-badge indigo">GPU 부하 절감</span>
+        </div>
+        <div class="perf-hero-num" style="margin:6px 0">
+          <span class="num-main">30 / 60</span>
+          <span class="num-unit">fps</span>
+        </div>
+        <div class="fps-pills">
+          <div id="fps-idle" class="fps-pill">대기 · 30 fps</div>
+          <div id="fps-act" class="fps-pill lit">동작 · 60 fps 자동 전환</div>
+        </div>
+      </div>
+
+      <div id="p4" class="perf-card short glass-dark">
+        <div class="perf-eyebrow">
+          <span>Rust 2-A 네이티브 · 자동 폴백</span>
+          <span class="save-badge indigo">Windows 기본 자동</span>
+        </div>
+        <div class="perf-hero-num" style="margin:6px 0">
+          <span class="num-main">4.3</span>
+          <span class="num-unit">MB</span>
+          <span style="margin-left:8px;font-size:18px;font-weight:700;color:#A9B8FF">dsc-helper · Tauri v2</span>
+        </div>
+        <div class="perf-desc">
+          Windows Rust 기본 자동 · macOS 기존 엔진 유지 (설정 테스트 버튼)
+        </div>
+      </div>
+    </div>
+
+    <div id="s5-cta" class="abs">
+      <div class="cta-top">
+        <div>
+          <div class="cta-title">DeepSeek쟝 Plugin for DSH with KR · v1.0.0</div>
+          <div class="cta-sub">DSH Plugins에서 GitHub 주소 한 줄로 설치 — 기존 설정 그대로 유지</div>
+        </div>
+        <div class="cta-repo">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="#8EA8FF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><polyline points="16 18 22 12 16 6"/><polyline points="8 6 2 12 8 18"/></svg>
+          <span>noire113-dev/deepseek-chan-plugin-for-dsh-with-KR</span>
+        </div>
+      </div>
+      <div class="cta-bottom">
+        <span>Live2D · 한국어 UI &amp; 혼잣말 · 바깥 전신 펫 · 말풍선 TTS · 성능·절약 엔진</span>
+        <span class="beta-note">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8EA8FF" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3 3 8l9 5 9-5-9-5Z"/><path d="m3 16 9 5 9-5"/><path d="m3 12 9 5 9-5"/></svg>
+          3D 모델(FBX · VRM)도 지원 (Beta)
+        </span>
+      </div>
+    </div>
+  </div>
+
+  <!-- 5-Act Chapter Rail -->
+  <div id="progress-rail" class="abs">
+    <div id="ps0" class="p-seg"><div id="pf0" class="p-fill"></div></div>
+    <div id="ps1" class="p-seg"><div id="pf1" class="p-fill"></div></div>
+    <div id="ps2" class="p-seg"><div id="pf2" class="p-fill"></div></div>
+    <div id="ps3" class="p-seg"><div id="pf3" class="p-fill"></div></div>
+    <div id="ps4" class="p-seg"><div id="pf4" class="p-fill"></div></div>
+  </div>
 
 <script>
 const $ = (id) => document.getElementById(id);
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
-const sm = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
-const ramp = (t, a, b) => sm((t - a) / (b - a));
-const win = (t, a, b, fi = 0.45, fo = 0.45) => Math.min(ramp(t, a, a + fi), 1 - ramp(t, b - fo, b));
-const show = (el, o, dy = 30, dx = 0) => { el.style.opacity = o; el.style.transform = `translate(${(1 - o) * dx}px, ${(1 - o) * dy}px)`; el.style.visibility = o > 0.001 ? 'visible' : 'hidden'; };
-// 키프레임 보간: [[시각, 값들...], ...]
+const easeOutCubic = (x) => { x = clamp(x, 0, 1); return 1 - Math.pow(1 - x, 3); };
+const easeInOutCubic = (x) => { x = clamp(x, 0, 1); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+const easeOutBack = (x) => { x = clamp(x, 0, 1); const c1 = 1.05, c3 = c1 + 1; return 1 + c3 * Math.pow(x - 1, 3) + c1 * Math.pow(x - 1, 2); };
+const ramp = (t, a, b, fn = easeOutCubic) => fn((t - a) / (b - a));
+const win = (t, a, b, fi = 0.80, fo = 0.60) => Math.min(ramp(t, a, a + fi, easeOutCubic), 1 - ramp(t, b - fo, b, easeInOutCubic));
+
+const setVis = (el, o, dy = 0, dx = 0, sc = 1) => {
+  el.style.opacity = o.toFixed(4);
+  el.style.visibility = o > 0.002 ? "visible" : "hidden";
+  el.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, 0) scale(${sc.toFixed(4)})`;
+};
+
 const kf = (t, keys) => {
   if (t <= keys[0][0]) return keys[0].slice(1);
-  for (let i = 1; i < keys.length; i++) if (t <= keys[i][0]) {
-    const [a, ...va] = keys[i - 1], [b, ...vb] = keys[i], e = sm((t - a) / (b - a));
-    return va.map((v, j) => v + (vb[j] - v) * e);
+  for (let i = 1; i < keys.length; i++) {
+    if (t <= keys[i][0]) {
+      const [a, ...va] = keys[i - 1], [b, ...vb] = keys[i];
+      const e = easeInOutCubic((t - a) / (b - a));
+      return va.map((v, j) => v + (vb[j] - v) * e);
+    }
   }
   return keys[keys.length - 1].slice(1);
 };
-// 캐릭터 위치·크기 (x, y, 배율, 투명도)
-const CHAR = [[0, 980, 70, 1, 0], [0.6, 980, 70, 1, 0], [1.5, 900, 70, 1, 1], [5.4, 900, 70, 1, 1], [6.4, 455, 60, 1, 1], [14.8, 455, 60, 1, 1], [15.8, 1080, 300, 0.75, 1],
-  [26.8, 1080, 300, 0.75, 1], [27.8, 720, -60, 1.45, 1], [34.8, 720, -60, 1.45, 1], [35.6, 300, 60, 1, 1], [41.0, 300, 60, 1, 1], [41.8, 1180, 200, 0.82, 1], [49.8, 1180, 200, 0.82, 1], [50.8, 1555, 500, 0.42, 1], [57, 1555, 500, 0.42, 1]];
-// 말풍선 위치: 캐릭터 기준 (left|right)
-const BSIDE = (t) => (t < 5.6 ? 'left' : t < 27.3 ? 'top' : t > 41.3 && t < 50.3 ? 'top' : 'left');
-// 캐릭터 안 특징점 (캔버스 1000px 기준)
-const PT = { eye: [555, 325], ear: [712, 305], mouth: [560, 372], hair: [1010 - 460 - 250, 680], head: [560, 170] };
 
-let st, lastT = -1;
+// 5-Act Calm Camera Choreography (46.0s total)
+// Act 1 (0-7s): Hero portrait
+// Act 2 (7-16s): Working beside real DSH pastel window
+// Act 3 (16-26s): Full-body outside pet floating over desktop apps (center x=790)
+// Act 4 (26-36s): Watching real DSH Plugin Settings panel on right
+// Act 5 (36-46s): Dark mode keynote portrait
+const CHAR_CAM = [
+  [0.00, 992, 120, 0.92],
+  [1.00, 962, 98, 0.94],
+  [6.30, 962, 98, 0.94],
+  [7.35, 1138, 278, 0.77],
+  [15.35, 1138, 278, 0.77],
+  [16.40, 530, 130, 0.472],
+  [25.35, 530, 130, 0.472],
+  [26.40, 1142, 278, 0.77],
+  [35.35, 1142, 278, 0.77],
+  [36.40, 1118, 262, 0.80],
+  [46.00, 1118, 262, 0.80],
+];
+
+const HALO_CAM = [
+  [0.00, 1120, 200, 1.00, 0.90],
+  [6.30, 1120, 200, 1.00, 0.90],
+  [7.35, 1225, 310, 0.86, 0.75],
+  [15.35, 1225, 310, 0.86, 0.75],
+  [16.20, 480, 220, 0.78, 0.00],
+  [25.45, 480, 220, 0.78, 0.00],
+  [26.40, 1228, 310, 0.86, 0.75],
+  [35.35, 1228, 310, 0.86, 0.75],
+  [36.40, 1205, 290, 0.96, 1.00],
+  [46.00, 1205, 290, 0.96, 1.00],
+];
+
+const ACT_STARTS = [0, 7, 16, 26, 36];
+const MUTTER_STR = "설정 파일에서 포트부터 찾아볼게요…";
+const CHECK_SVG = `<svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.4"><polyline points="20 6 9 17 4 12"/></svg>`;
+
+let st = null;
+let lastCueT = -1;
 const cues = [];
 const at = (t, fn) => cues.push([t, fn]);
-// ---- 캐릭터 연기 ----
-at(1.8, () => { st.say('안녕하세요! 오늘은 뭘 만들어 볼까요?', 3200); st.play('sway', 2300); });
-at(6.5, () => st.look(-0.75, 0.15)); at(7.4, () => st.look(0.7, 0.25)); at(8.3, () => st.look(0, 0.05)); at(8.9, () => st.look(null));
-at(9.0, () => st.say('맞아요! 오늘도 힘내 봐요!', 2600));
-at(12.0, () => st.play('sway', 2200)); at(13.2, () => st.play('lean', 2400, 1));
-at(17.1, () => { st.setMood('work'); st.setExp('loading', true); st.say('알겠어요! 시작할게요', 1500); st.play('nod', 1300); });
-at(18.6, () => st.say('I should use the pwsh tool to check the time.', 1700, true));
-at(20.4, () => st.say('명령 실행 중…', 1400));
-at(21.9, () => { st.setMood('wait'); st.setExp('sweat', true); st.say('확인이 필요해요! 한 번 봐 주세요', 1700); st.play('tilt', 1800); });
-at(23.7, () => { st.setExp('sweat', false); st.setMood('work'); st.hush(); });
-at(24.6, () => { st.setExp('loading', false); st.setMood('idle'); st.flashExp('heart', 2600); st.flashExp('blush', 2600); st.say('다 했어요!', 2000); st.play('laugh', 1700); });
-at(28.6, () => st.say('안녕하세요!', 1700)); at(31.4, () => st.say('안녕하세요!', 1700));
-at(36.3, () => { st.flashExp('blush', 2800); st.flashExp('squint', 2800); st.play('laugh', 1800); st.say('에헤헤, 쓰다듬어 주는 거예요?', 2600); });
-at(42.0, () => { st.say('Harness에서는 이런 일도 할 수 있어요!', 2800); st.play('nod', 1300); });
-at(45.4, () => { st.say('명령 실행에 파일 편집, 웹 검색까지!', 2400); st.play('tilt', 1600); });
-at(48.3, () => { st.say('든든하죠?', 1400); st.play('laugh', 1500); st.flashExp('blush', 1800); });
-at(51.4, () => { st.say('같이 일해요!', 2400); st.play('laugh', 1600); st.flashExp('heart', 2400); });
-at(56.5, () => st.hush());
 
-function frame(t) {
-  // 배경 얼룩이 천천히 떠다님
-  $('b1').style.transform = `translate(${Math.sin(t * 0.3) * 40}px, ${Math.cos(t * 0.25) * 30}px)`;
-  $('b2').style.transform = `translate(${Math.cos(t * 0.27) * 40}px, ${Math.sin(t * 0.31) * 30}px)`;
-  $('b3').style.transform = `translate(${Math.sin(t * 0.22) * 60}px, ${Math.cos(t * 0.2) * 20}px)`;
+// ===== 5-ACT CHARACTER ACTING CUES =====
+// Act 1 (0-7s): Warm welcome
+at(0.15, () => { st.setMood("idle"); st.look(-0.14, 0.06); st.play("sway", 3600, 1); st.flashExp("blush", 5200); });
+at(1.05, () => { st.say("안녕하세요! v1.0.0으로 더 가볍고 똑똑해졌어요!", 3400, false); });
+at(4.60, () => { st.play("tilt", 1900, 1); });
 
-  const [cx, cy, cs, co] = kf(t, CHAR);
-  const ch = $('char'); ch.style.transform = `translate(${cx}px, ${cy}px) scale(${cs})`; ch.style.opacity = co;
-  const P = (k) => [cx + PT[k][0] * cs, cy + PT[k][1] * cs];
+// Act 2 (7-16s): Full DSH reaction loop (work + mutter -> approval sweat -> completion heart!)
+at(7.10, () => { st.hush(); st.setMood("work"); st.setExp("loading", true); st.look(-0.54, 0.04); st.play("nod", 1600, 1); });
+at(8.85, () => { st.look(0.22, 0.24); st.say("설정 파일에서 포트부터 찾아볼게요…", 2400, true); });
+at(11.45, () => { st.setMood("wait"); st.setExp("sweat", true); st.look(-0.35, 0.08); st.play("tilt", 1800, 1); st.say("확인이 필요해요! 한 번 봐 주세요", 1750, false); });
+at(13.35, () => { st.setExp("sweat", false); st.setExp("loading", false); st.setMood("idle"); st.look(-0.12, 0.06); st.flashExp("heart", 2300); st.flashExp("blush", 2300); st.play("laugh", 1750, 1); st.say("포트 8188 확인, 다 했어요!", 1950, false); });
 
-  // 말풍선: 머리 옆
-  const bb = $('bubble'), side = BSIDE(t), headY = cy + 210 * cs;
-  bb.style.maxWidth = (t > 15.2 && t < 27.3 ? 640 : t > 50.3 ? 380 : 560) + 'px'; bb.style.fontSize = (t > 50.3 ? 28 : 36) + 'px';
-  if (side === 'left') { bb.style.left = ''; bb.style.right = (1920 - (cx + 380 * cs)) + 'px'; }
-  else { bb.style.right = ''; bb.style.left = (cx + 740 * cs) + 'px'; }
-  bb.style.top = Math.max(40, headY - bb.offsetHeight / 2) + 'px';
-  if (side === 'top') { bb.style.right = ''; bb.style.left = '0px'; const bw = bb.offsetWidth; bb.style.left = clamp(cx + 555 * cs - bw / 2, 20, 1900 - bw) + 'px'; bb.style.top = Math.max(t < 15.2 || t > 41.3 ? 150 : 185, cy + 95 * cs - bb.offsetHeight - 18) + 'px'; }
+// Act 3 (16-26s): Full-body pet + live glasses (key11) + live chibi bodyType (Clothes2)
+at(16.10, () => { st.hush(); st.setMood("idle"); st.look(0.14, 0.06); st.play("tilt", 1900, 1); });
+at(17.80, () => { st.setOutfit("key11", 1); st.flashExp("blush", 3000); });
+at(21.20, () => { st.setOutfit("Clothes2", 1); st.play("bounce", 1700, 1); st.flashExp("blush", 3200); st.look(0.06, 0.05); });
+at(24.65, () => { st.setOutfit("Clothes2", 0); st.setOutfit("key11", 0); });
 
-  // 장면 1
-  show($('s1a'), win(t, 0.3, 5.3), 40); show($('s1b'), win(t, 0.8, 5.3), 30); show($('s1c'), win(t, 1.3, 5.3), 30);
-  // 장면 2
-  const s2 = win(t, 5.6, 14.9); show($('s2h'), s2, 0, -40);
-  const lines = [];
-  // 설명선: 실제 눈·귀·입 위치를 따라가는 빈 고리 (부위를 가리지 않게)
-  [['c1', 6.3, 'eyeL', [430, 300], 46], ['c2', 8.0, 'earR', [1430, 300], 40], ['c3', 9.5, 'mouth', [470, 570], 34], ['c4', 11.0, 'hair', [1430, 650], 30]].forEach(([id, a, k, end, R]) => {
-    const o = Math.min(ramp(t, a, a + 0.5), 1 - ramp(t, 14.4, 14.9)); show($(id), o, 20);
-    if (o <= 0) return;
-    const f = k === 'hair' ? null : st && st.feature(k);
-    const [px, py] = f ? [cx + f.x * cs, cy + f.y * cs] : P('hair');
-    const d = ramp(t, a - 0.3, a + 0.3), ang = Math.atan2(end[1] - py, end[0] - px), sx = px + Math.cos(ang) * R, sy = py + Math.sin(ang) * R;
-    lines.push(`<circle cx="${px}" cy="${py}" r="${R * d}" fill="none" stroke="#5b5bd6" stroke-width="4" opacity="${0.9 * o}"/><circle cx="${px}" cy="${py}" r="${(R + 12) * d}" fill="none" stroke="#5b5bd6" stroke-width="2" opacity="${0.3 * o}"/><line x1="${sx}" y1="${sy}" x2="${sx + (end[0] - sx) * d}" y2="${sy + (end[1] - sy) * d}" stroke="#5b5bd6" stroke-width="4" stroke-dasharray="10 8" opacity="${o}"/><circle cx="${sx + (end[0] - sx) * d}" cy="${sy + (end[1] - sy) * d}" r="7" fill="#5b5bd6" opacity="${o}"/>`);
-  });
-  $('lines').innerHTML = lines.join('');
-  const sc = win(t, 12.3, 14.9); show($('st1'), sc, 30); show($('st2'), Math.min(sc, win(t, 12.5, 14.9)), 30); show($('st3'), Math.min(sc, win(t, 12.7, 14.9)), 30);
-  $('n1').textContent = Math.round(509 * ramp(t, 12.3, 13.6)); $('n2').textContent = Math.round(131 * ramp(t, 12.5, 13.8));
-  // 장면 3: Harness 창 안의 작업 흐름
-  const s3 = win(t, 15.2, 26.9); show($('s3h'), s3, 0, -40); show($('flow'), win(t, 15.5, 26.9), 20);
-  const act = t < 17.1 ? -1 : t < 18.6 ? 0 : t < 20.4 ? 1 : t < 21.9 ? 2 : t < 24.6 ? 3 : 4;
-  [...$('flow').querySelectorAll('.fc')].forEach((el, i) => el.classList.toggle('on', i === act));
-  // 창 위치: 장면 3 = 왼쪽 크게, 엔딩 = 오른쪽 작게
-  const wv = Math.max(win(t, 15.0, 26.9, 0.6, 0.5), win(t, 50.3, 57.3, 0.6, 0.3));
-  const [wx, wy, ws] = t < 30 ? [60 - (1 - ramp(t, 15.0, 15.7)) * 120, 195, 1] : [960, 250, 0.64];
-  const hw = $('hwin'); hw.style.opacity = wv; hw.style.visibility = wv > 0 ? 'visible' : 'hidden'; hw.style.transform = `translate(${wx}px, ${wy}px) scale(${ws})`;
-  const typed = 'PowerShell로 지금 시각을 확인하고 시간대에 맞는 인사 한마디 해 줘.';
-  const tp = clamp((t - 15.8) / 1.2, 0, 1), ct = $('ctext');
-  if (t > 15.8 && t < 17.0) { ct.textContent = typed.slice(0, Math.ceil(typed.length * tp)) + (Math.floor(t * 4) % 2 ? '|' : ''); ct.classList.add('typing'); }
-  else { ct.textContent = '메시지를 보내거나 작업을 만드세요. /로 명령, @로 파일이나 대화'; ct.classList.remove('typing'); }
-  const sh = (id, a) => { const o = t > 30 && t < 50 ? 0 : (t > 50 ? 1 : ramp(t, a, a + 0.35)); show($(id), o, 16); };
-  sh('umsg', 17.0); sh('proc', 18.5); sh('tool', 20.3); sh('ans', 24.6);
-  const ap = t > 50 ? 0 : Math.min(ramp(t, 21.8, 22.15), 1 - ramp(t, 23.6, 23.9)); show($('appr'), ap, 16); $('appr').style.display = ap > 0 ? 'block' : 'none';
-  $('okb').classList.toggle('press', t > 23.35 && t < 23.55);
-  const working = t < 24.6;
-  $('proc').classList.toggle('live', working); $('proct').textContent = working ? '요청 분석 중' : '분석 완료';
-  $('proct').style.backgroundPosition = `${(-t * 120) % 200}% 0`;
-  $('tooln').textContent = working ? (t < 21.8 ? '실행 중…' : t < 23.6 ? '승인 대기' : '실행 중…') : '완료';
-  const ansT = '지금은 오후 3시 20분이에요. 남은 오후도 힘내세요! ☕';
-  $('ans').textContent = t > 50 ? ansT : ansT.slice(0, Math.ceil(ansT.length * clamp((t - 24.6) / 0.9, 0, 1)));
-  $('cbtn').textContent = t > 17.0 && working ? '■' : '↑';
-  // 승인 버튼으로 가는 커서
-  const cu = $('cur'), okr = $('okb').getBoundingClientRect(), cp = ramp(t, 22.7, 23.3);
-  cu.style.visibility = t > 22.5 && t < 24.0 ? 'visible' : 'hidden'; cu.style.opacity = Math.min(ramp(t, 22.5, 22.7), 1 - ramp(t, 23.8, 24.0));
-  cu.style.left = (1000 + (okr.left + okr.width / 2 - 1000) * cp) + 'px'; cu.style.top = (980 + (okr.top + okr.height / 2 - 980) * cp) + 'px';
-  // 장면 4
-  const s4 = win(t, 27.4, 34.9); show($('s4h'), s4, 0, -40); show($('sylrow'), s4, 30); show($('vowrow'), win(t, 27.8, 34.9), 30); show($('s4d'), win(t, 28.1, 34.9), 30);
-  const ts = st ? st.talkState() : null;
-  [...$('sylrow').children].forEach((el, i) => el.classList.toggle('on', !!ts && ts.k === i && t > 27 && t < 35));
-  [...$('vowrow').children].forEach((el) => el.classList.toggle('on', !!ts && ts.v === el.textContent && t > 27 && t < 35));
-  // 장면 5
-  const s5 = win(t, 35.4, 41.1); show($('s5h'), s5, 0, -40);
-  show($('l1'), Math.min(ramp(t, 36.2, 36.7), 1 - ramp(t, 40.6, 41.1)), 20, 40); show($('l2'), Math.min(ramp(t, 38.4, 38.9), 1 - ramp(t, 40.6, 41.1)), 20, 40);
-  const [hx, hy] = P('head');
-  const hp = ramp(t, 35.5, 36.2), hand = $('hand');
-  hand.style.opacity = Math.min(ramp(t, 35.4, 35.6), 1 - ramp(t, 37.4, 37.8)); hand.style.visibility = hand.style.opacity > 0 ? 'visible' : 'hidden';
-  const tap = t > 36.2 && t < 36.5 ? Math.sin((t - 36.2) / 0.3 * Math.PI) * 14 : 0, pat = t > 36.5 && t < 37.4 ? Math.sin((t - 36.5) * 14) * 18 : 0;
-  hand.style.left = (1500 + (hx - 30 - 1500) * hp + pat) + 'px'; hand.style.top = (760 + (hy - 40 - 760) * hp + tap) + 'px';
-  const rg = $('ring'), rp = (t - 36.2) / 0.6; rg.style.visibility = rp > 0 && rp < 1 ? 'visible' : 'hidden';
-  rg.style.left = (hx - 20) + 'px'; rg.style.top = (hy - 20) + 'px'; rg.style.transform = `scale(${1 + rp * 3})`; rg.style.opacity = 1 - rp;
-  const dot = $('dot'), dp = (t - 38.6) / 2.3; dot.style.visibility = dp > 0 && dp < 1 ? 'visible' : 'hidden';
-  if (dp > 0 && dp < 1) {
-    const a = Math.PI * (1.15 - dp * 1.3), dx = 760 + Math.cos(a) * 560, dy = 470 - Math.sin(a) * 330;
-    dot.style.left = (dx - 17) + 'px'; dot.style.top = (dy - 17) + 'px';
-    // 화면 위 점 → 캐릭터 시선 (-1~1)
-    st && st.look(clamp((dx - (cx + 555 * cs)) / 600, -1, 1), clamp(((cy + 325 * cs) - dy) / 500, -1, 1));
-  } else if (t > 40.9 && t < 41.0 && st) st.look(null);
-  // 장면 6
-  show($('e1'), win(t, 50.4, 57.2), 40); show($('e2'), win(t, 50.7, 57.2), 30);
-  show($('k1'), win(t, 51.2, 57.2), 40); show($('k2'), win(t, 51.5, 57.2), 40); show($('k3'), win(t, 51.8, 57.2), 40);
-  // 장면 5: Harness 장점
-  show($('s7h'), win(t, 41.4, 50.1), 0, -40);
-  for (let i = 0; i < 8; i++) show($('f' + i), Math.min(ramp(t, 42.0 + i * 0.42, 42.5 + i * 0.42), 1 - ramp(t, 49.6, 50.1)), 40);
-  show($('oss'), win(t, 46.0, 50.1), 20);
+// Act 4 (26-36s): Real DSH Plugin Settings + Eco preset press
+at(26.15, () => { st.setMood("idle"); st.look(-0.42, 0.04); st.play("nod", 1700, 1); });
+at(28.55, () => { st.look(-0.18, 0.06); st.flashExp("blush", 3400); st.play("sway", 2800, 1); st.say("절약 프리셋 한 번이면 가볍게, 기본값 호환은 그대로 지켜요!", 3600, false); });
+at(32.50, () => { st.look(-0.32, 0.04); });
 
-  // 시각에 맞춰 캐릭터 연기
-  for (const [ct, fn] of cues) if (ct > lastT && ct <= t) fn();
-  lastT = t;
+// Act 5 (36-46s): Dark mode finale with heart eyes & joyful wave
+at(36.05, () => { st.hush(); st.setMood("idle"); st.look(-0.14, 0.06); st.flashExp("heart", 9800); st.flashExp("blush", 9800); st.play("sway", 3800, -1); });
+at(37.40, () => { st.say("가볍고 빨라진 DeepSeek쟝, 지금 함께 써요!", 3200, false); });
+at(41.80, () => { st.play("tilt", 2400, 1); });
+
+function renderFrame(t) {
+  for (const [ct, fn] of cues) if (ct > lastCueT && ct <= t) fn();
+  lastCueT = t;
+  st.step(t * 1000);
+
+  // Light -> Dark transition for Act 5 (35.45 -> 36.40s)
+  const darkP = ramp(t, 35.45, 36.40, easeInOutCubic);
+  $("bg-dark").style.opacity = darkP.toFixed(4);
+  $("bg-grid-dark").style.opacity = darkP.toFixed(4);
+
+  // Camera + Act 3 slow hover
+  const [cx, cy, cs] = kf(t, CHAR_CAM);
+  const petWeight = win(t, 16.20, 25.60, 0.70, 0.60);
+  const petFloat = Math.sin((t - 16.0) * 2.0) * 3.8 * petWeight;
+  $("char-wrap").style.transform = `translate3d(${cx.toFixed(2)}px, ${(cy + petFloat).toFixed(2)}px, 0) scale(${cs.toFixed(4)})`;
+
+  const [hx, hy, hs, ho] = kf(t, HALO_CAM);
+  const halo = $("char-halo");
+  halo.classList.toggle("dark", darkP > 0.45);
+  setVis(halo, ho, hy - 210, hx - 1120, hs);
+  setVis($("pet-floor-shadow"), petWeight * 0.95, 0, 0, 1 - (petFloat / 3.8) * 0.03);
+
+  // ===== ACT 1 (0 - 7s) =====
+  const a1Exit = 1 - ramp(t, 6.35, 7.00, easeInOutCubic);
+  $("act1").style.visibility = a1Exit > 0.002 ? "visible" : "hidden";
+  setVis($("s1-eye"), Math.min(ramp(t, 0.15, 0.95), a1Exit), (1 - ramp(t, 0.15, 0.95)) * 20);
+  setVis($("s1-h1"), Math.min(ramp(t, 0.30, 1.15), a1Exit), (1 - ramp(t, 0.30, 1.15)) * 30);
+  setVis($("s1-sub"), Math.min(ramp(t, 0.55, 1.35), a1Exit), (1 - ramp(t, 0.55, 1.35)) * 22);
+  setVis($("s1-cap"), Math.min(ramp(t, 0.78, 1.55), a1Exit), (1 - ramp(t, 0.78, 1.55)) * 20);
+  setVis($("s1-meta"), Math.min(ramp(t, 1.00, 1.72), a1Exit), (1 - ramp(t, 1.00, 1.72)) * 14);
+  const bhIn = ramp(t, 0.95, 1.60, easeOutBack);
+  const bhOp = Math.min(ramp(t, 0.95, 1.45), 1 - ramp(t, 6.20, 6.80));
+  setVis($("b-hero"), bhOp, (1 - bhIn) * 14, 0, 0.93 + 0.07 * bhIn);
+
+  // ===== ACT 2 (7 - 16s) =====
+  const a2 = win(t, 6.88, 16.05, 0.80, 0.62);
+  $("act2").style.visibility = a2 > 0.002 ? "visible" : "hidden";
+  setVis($("s2-head"), a2, (1 - ramp(t, 6.92, 7.70)) * -16);
+  setVis($("dsh-win"), a2, (1 - ramp(t, 6.96, 7.80)) * 24, (1 - ramp(t, 6.96, 7.80)) * -16);
+  setVis($("s2-user"), Math.min(ramp(t, 7.45, 8.15), a2), (1 - ramp(t, 7.45, 8.15)) * 14);
+  setVis($("s2-proc"), Math.min(ramp(t, 8.05, 8.70), a2), (1 - ramp(t, 8.05, 8.70)) * 12);
+  setVis($("s2-tool"), Math.min(ramp(t, 9.55, 10.20), a2), (1 - ramp(t, 9.55, 10.20)) * 14);
+
+  const apprOp = Math.min(ramp(t, 11.25, 11.85), 1 - ramp(t, 13.28, 13.72), a2);
+  $("s2-appr").style.display = apprOp > 0.005 ? "block" : "none";
+  setVis($("s2-appr"), apprOp, (1 - ramp(t, 11.25, 11.85)) * 14);
+  $("s2-okb").classList.toggle("press", t >= 13.00 && t <= 13.30);
+
+  const ansOp = Math.min(ramp(t, 13.45, 14.10), a2);
+  $("s2-ans").style.display = ansOp > 0.005 ? "block" : "none";
+  setVis($("s2-ans"), ansOp, (1 - ramp(t, 13.45, 14.10)) * 14);
+
+  const completed = t >= 13.35;
+  $("s2-proct").textContent = completed ? "분석 완료" : "요청 분석 중";
+  $("s2-tool-st").textContent = completed ? "✓ 완료" : t >= 11.25 ? "승인 대기" : "실행 중…";
+  $("s2-tool-st").classList.toggle("done", completed);
+
+  const stageIdx = t < 9.65 ? 0 : t < 11.25 ? 1 : t < 13.35 ? 2 : 3;
+  for (let i = 0; i < 4; i++) $("df" + i).classList.toggle("on", i === stageIdx);
+
+  // Act 2 bubbles: mutter (8.75..11.25) -> wait (11.40..13.25) -> done (13.40..15.75)
+  const bmIn = ramp(t, 8.75, 9.32, easeOutBack);
+  const bmOp = Math.min(ramp(t, 8.75, 9.20), 1 - ramp(t, 11.00, 11.38));
+  setVis($("b-mutter"), bmOp, (1 - bmIn) * 14, 0, 0.94 + 0.06 * bmIn);
+  const mProg = clamp((t - 8.85) / 1.15, 0, 1);
+  $("mutter-typed").textContent = MUTTER_STR.slice(0, Math.max(1, Math.ceil(MUTTER_STR.length * mProg)));
+
+  const bwIn = ramp(t, 11.40, 11.95, easeOutBack);
+  const bwOp = Math.min(ramp(t, 11.40, 11.80), 1 - ramp(t, 13.05, 13.38));
+  setVis($("b-wait"), bwOp, (1 - bwIn) * 14, 0, 0.94 + 0.06 * bwIn);
+
+  const bdIn = ramp(t, 13.40, 13.95, easeOutBack);
+  const bdOp = Math.min(ramp(t, 13.40, 13.80), 1 - ramp(t, 15.42, 15.90));
+  setVis($("b-done"), bdOp, (1 - bdIn) * 14, 0, 0.94 + 0.06 * bdIn);
+
+  // ===== ACT 3 (16 - 26s) =====
+  const a3 = win(t, 15.90, 26.05, 0.80, 0.60);
+  $("act3").style.visibility = a3 > 0.002 ? "visible" : "hidden";
+  setVis($("s3-head"), a3, (1 - ramp(t, 15.94, 16.72)) * -16);
+  setVis($("desktop-stage"), a3, (1 - ramp(t, 15.98, 16.82)) * 22, (1 - ramp(t, 15.98, 16.82)) * -14);
+  setVis($("pet-ctx-menu"), Math.min(ramp(t, 16.38, 17.08), a3), (1 - ramp(t, 16.38, 17.08)) * 16);
+  setVis($("act3-pet-panel"), Math.min(ramp(t, 16.20, 17.02), a3), (1 - ramp(t, 16.20, 17.02)) * 20, (1 - ramp(t, 16.20, 17.02)) * 14);
+  setVis($("act3-side-cards"), Math.min(ramp(t, 16.38, 17.18), a3), (1 - ramp(t, 16.38, 17.18)) * 20, (1 - ramp(t, 16.38, 17.18)) * 18);
+
+  const glassesOn = t >= 17.80 && t < 24.65;
+  const chibiOn = t >= 21.20 && t < 24.65;
+  $("row-glasses").classList.toggle("active-hl", glassesOn && !chibiOn);
+  const cbG = $("cb-glasses");
+  cbG.classList.toggle("checked", glassesOn);
+  cbG.innerHTML = glassesOn ? CHECK_SVG : "";
+
+  $("row-body-def").classList.toggle("active-hl", false);
+  $("row-body-chibi").classList.toggle("active-hl", chibiOn);
+  $("rb-def").classList.toggle("checked", !chibiOn);
+  $("rb-chibi").classList.toggle("checked", chibiOn);
+
+  $("step-glasses").classList.toggle("on", glassesOn && !chibiOn);
+  $("step-chibi").classList.toggle("on", chibiOn);
+
+  // ===== ACT 4: REAL DSH PLUGIN SETTINGS (26 - 36s) =====
+  const a4 = win(t, 25.90, 36.05, 0.80, 0.60);
+  $("act4").style.visibility = a4 > 0.002 ? "visible" : "hidden";
+  setVis($("s4-head"), a4, (1 - ramp(t, 25.94, 26.72)) * -16);
+  setVis($("act4-settings"), a4, (1 - ramp(t, 26.00, 26.85)) * 24, (1 - ramp(t, 26.00, 26.85)) * -16);
+
+  // Eco preset button click at t = 28.45s -> flips controls live from 0.10.2 default to Eco preset!
+  $("btn-eco").classList.toggle("press", t >= 28.25 && t <= 28.55);
+  const ecoOn = t >= 28.45;
+  const cbP = $("cb-prewarm");
+  cbP.classList.toggle("checked", !ecoOn);
+  cbP.innerHTML = !ecoOn ? CHECK_SVG : "";
+  $("num-pet-idle").textContent = ecoOn ? "3" : "0";
+  $("num-pet-idle").classList.toggle("hi", ecoOn);
+  $("sel-tex").classList.toggle("hi", ecoOn);
+  $("sel-tex-txt").textContent = ecoOn ? "균형 (최대 2K · VRAM 약 60% 절약)" : "원본 (4K · 기본)";
+  $("sel-res").classList.toggle("hi", ecoOn);
+  $("sel-res-txt").textContent = ecoOn ? "균형 (최대 1024px)" : "선명 (기본 · 1.5×)";
+  $("sel-fps").classList.toggle("hi", ecoOn);
+  $("sel-fps-txt").textContent = ecoOn ? "적응형 (대기 30fps · 동작 60fps)" : "제한 없음 (기본 · 모니터 주사율)";
+  $("num-mutter-idle").textContent = ecoOn ? "5" : "0";
+  $("num-mutter-idle").classList.toggle("hi", ecoOn);
+
+  const bsIn = ramp(t, 28.60, 29.22, easeOutBack);
+  const bsOp = Math.min(ramp(t, 28.60, 29.08), 1 - ramp(t, 35.30, 35.85));
+  setVis($("b-settings"), bsOp, (1 - bsIn) * 14, 0, 0.94 + 0.06 * bsIn);
+
+  // ===== ACT 5: DARK MODE TELEMETRY FINALE (36 - 46s) =====
+  const a5 = ramp(t, 35.92, 36.75, easeOutCubic);
+  $("act5").style.visibility = a5 > 0.002 ? "visible" : "hidden";
+  setVis($("s5-head"), a5, (1 - ramp(t, 35.95, 36.72)) * -16);
+  setVis($("p1"), ramp(t, 36.15, 36.95), (1 - ramp(t, 36.15, 36.95)) * 22);
+  setVis($("p2"), ramp(t, 36.35, 37.15), (1 - ramp(t, 36.35, 37.15)) * 22);
+  setVis($("p3"), ramp(t, 36.55, 37.35), (1 - ramp(t, 36.55, 37.35)) * 22);
+  setVis($("p4"), ramp(t, 36.75, 37.55), (1 - ramp(t, 36.75, 37.55)) * 22);
+  setVis($("s5-cta"), ramp(t, 37.00, 37.80), (1 - ramp(t, 37.00, 37.80)) * 20);
+
+  const vramP = ramp(t, 36.50, 38.20, easeOutCubic);
+  $("vram-bar").style.width = (100 - 66 * vramP).toFixed(1) + "%";
+  $("vram-num").textContent = vramP < 0.94 ? String(Math.round(213 - (213 - 68) * vramP)) : "53~85";
+
+  const fpsActive = t >= 38.80;
+  $("fps-idle").classList.toggle("lit", !fpsActive);
+  $("fps-act").classList.toggle("lit", fpsActive);
+
+  const boIn = ramp(t, 37.35, 38.05, easeOutBack);
+  const boOp = ramp(t, 37.35, 37.90);
+  setVis($("b-outro"), boOp, (1 - boIn) * 14, 0, 0.93 + 0.07 * boIn);
+
+  for (let i = 0; i < 5; i++) {
+    const seg = $("ps" + i);
+    seg.classList.toggle("dark", darkP > 0.45);
+    const fill = ramp(t, ACT_STARTS[i], ACT_STARTS[i] + 0.70, easeOutCubic) * 100;
+    $("pf" + i).style.width = fill.toFixed(1) + "%";
+  }
 }
 
 window.__ready = (async () => {
-  st = await Stage.create(1000, $('bubble'));
-  $('char').appendChild(st.canvas);
-  frame(0);
+  await document.fonts.ready;
+  st = await StagePro.create(1100, 1760);
+  $("char-wrap").appendChild(st.canvas);
+  renderFrame(0);
+  return { metrics: st.metrics };
 })();
+
 const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
-window.__frame = async (t) => { __setT(t * 1000); frame(t); await raf(); await raf(); };
-</script></body></html>
+window.__frame = async (t) => {
+  window.__setT(t * 1000);
+  renderFrame(t);
+  await raf();
+};
+</script>
+</body>
+</html>

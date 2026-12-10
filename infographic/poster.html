@@ -1,0 +1,307 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<title>DeepSeek쟝 Plugin for DSH with KR — v1.0.0 Poster (1920x1080)</title>
+<script>
+  (() => {
+    let vt = 0;
+    performance.now = () => vt;
+    window.__setT = (ms) => { vt = ms; };
+  })();
+</script>
+<script src="assets/vendor/live2dcubismcore.min.js"></script>
+<script src="assets/vendor/pixi.min.js"></script>
+<script src="assets/vendor/cubism4.patched.js"></script>
+<script src="stage-pro.js"></script>
+<style>
+  :root {
+    --ink: #171F3A;
+    --ink-2: #4A5578;
+    --dsc-navy: #26315e;
+    --dsc-blue: #5f7cf5;
+    --dsc-blue-soft: #8fa6ff;
+    --dsc-pink: #ff8fbd;
+    --cobalt: #4D6BF4;
+    --mint: #12A582;
+    --font-sans: "Pretendard Variable", "Pretendard", "Noto Sans KR", "Segoe UI Variable", "Malgun Gothic", sans-serif;
+    --font-mono: "Cascadia Code", "D2Coding", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; width: 1920px; height: 1080px; overflow: hidden;
+    font-family: var(--font-sans); color: var(--ink); word-break: keep-all;
+    -webkit-font-smoothing: antialiased; text-rendering: geometricPrecision;
+  }
+  .abs { position: absolute; }
+
+  #bg {
+    inset: 0;
+    background:
+      radial-gradient(ellipse 920px 720px at 79% 50%, rgba(133, 156, 255, 0.25), transparent 68%),
+      radial-gradient(ellipse 760px 580px at 14% 88%, rgba(242, 152, 198, 0.19), transparent 65%),
+      radial-gradient(ellipse 680px 520px at 18% 12%, rgba(164, 196, 255, 0.17), transparent 65%),
+      linear-gradient(142deg, #F8F9FE 0%, #EFF3FF 52%, #FCF4F9 100%);
+  }
+  #bg-grid {
+    inset: 0;
+    background-image:
+      linear-gradient(rgba(77, 107, 244, 0.042) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(77, 107, 244, 0.042) 1px, transparent 1px);
+    background-size: 64px 64px;
+    -webkit-mask-image: radial-gradient(ellipse 85% 85% at 50% 50%, #000 35%, transparent 100%);
+    mask-image: radial-gradient(ellipse 85% 85% at 50% 50%, #000 35%, transparent 100%);
+  }
+  #char-halo {
+    left: 1185px; top: 245px; width: 660px; height: 660px; border-radius: 50%; z-index: 10;
+    background: radial-gradient(circle, rgba(122, 146, 255, 0.24) 0%, rgba(238, 124, 168, 0.11) 46%, transparent 72%);
+    border: 1.5px solid rgba(255, 255, 255, 0.62);
+    box-shadow: 0 0 0 38px rgba(120, 142, 255, 0.048);
+  }
+  #char-wrap {
+    left: 1085px; top: 222px; width: 1100px; height: 1760px;
+    transform-origin: 0 0; transform: scale(0.84); z-index: 30;
+    filter: drop-shadow(0 24px 40px rgba(28, 40, 92, 0.15));
+  }
+  #char-wrap canvas { display: block; width: 1100px; height: 1760px; }
+
+  .glass {
+    background: rgba(255, 255, 255, 0.82);
+    backdrop-filter: blur(28px) saturate(165%);
+    border: 1px solid rgba(255, 255, 255, 0.94);
+    box-shadow: 0 18px 46px rgba(32, 46, 102, 0.085), inset 0 1px 0 rgba(255, 255, 255, 0.96);
+  }
+
+  /* Hero Header Strip (top-left, crisp single-line editorial) */
+  #hero-head {
+    left: 100px; top: 48px; width: 1120px; z-index: 25;
+    display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
+  }
+  .hero-ver {
+    display: inline-flex; align-items: center; gap: 10px; padding: 6px 14px 6px 8px; border-radius: 999px;
+    font-size: 14.5px; font-weight: 700; color: #364575; margin-bottom: 10px;
+  }
+  .hero-ver b {
+    padding: 3px 10px; border-radius: 999px; color: #fff; font-size: 13px; font-weight: 800;
+    background: linear-gradient(135deg, #4D6BF4, #7B6CFF);
+  }
+  .poster-title {
+    margin: 0; font-size: 46px; font-weight: 800; line-height: 1.08; letter-spacing: -0.036em; color: #141C38;
+    white-space: nowrap;
+  }
+  .poster-title span {
+    background: linear-gradient(108deg, #3A5AF0 0%, #6D63FF 55%, #D466A0 100%);
+    -webkit-background-clip: text; background-clip: text; color: transparent;
+  }
+  .poster-pills {
+    display: flex; align-items: center; gap: 9px; padding-bottom: 5px;
+  }
+  .p-pill {
+    padding: 8px 14px; border-radius: 999px; font-size: 14px; font-weight: 700; color: #26325D; white-space: nowrap;
+  }
+
+  /* Authentic Windows DSH Pastel Window */
+  #dsh-win {
+    left: 100px; top: 186px; width: 1120px; height: 822px; border-radius: 22px; overflow: hidden; z-index: 20;
+    background: linear-gradient(155deg, #f6f8ff 0%, #eaf0ff 54%, #fbefff 100%);
+    border: 1.5px solid rgba(95, 124, 245, 0.18);
+    box-shadow: 0 32px 76px rgba(38, 49, 94, 0.14), 0 6px 20px rgba(38, 49, 94, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+  }
+  .dsh-tb {
+    height: 44px; padding: 0 18px; display: flex; align-items: center; gap: 20px;
+    font-size: 15.5px; font-weight: 500; color: #5a6390;
+    background: rgba(255, 255, 255, 0.52); border-bottom: 1px solid rgba(95, 124, 245, 0.12);
+  }
+  .dsh-tb-ctl { margin-left: auto; display: flex; gap: 20px; font-size: 15px; color: #6f79a3; }
+  .dsh-body { display: flex; height: calc(100% - 44px); }
+  .dsh-side {
+    width: 244px; padding: 20px 16px; background: rgba(255, 255, 255, 0.46);
+    border-right: 1px solid rgba(95, 124, 245, 0.12); display: flex; flex-direction: column;
+  }
+  .dsh-brand { font-size: 24px; font-weight: 800; letter-spacing: -0.03em; color: var(--dsc-navy); display: flex; align-items: center; gap: 5px; padding-left: 4px; }
+  .dsh-brand b { font-size: 11px; font-weight: 800; letter-spacing: 0.05em; background: var(--dsc-navy); color: #fff; padding: 3px 6px; border-radius: 5px; }
+  .dsh-new-btn {
+    margin: 20px 0 16px; height: 44px; border-radius: 14px; display: flex; align-items: center; justify-content: center; gap: 8px;
+    color: #fff; font-size: 16.5px; font-weight: 700;
+    background: linear-gradient(135deg, #6f8cff, #b58cff); box-shadow: 0 7px 18px rgba(111, 140, 255, 0.34);
+  }
+  .dsh-si { display: flex; align-items: center; gap: 10px; padding: 9px 10px; font-size: 16px; font-weight: 600; color: #3d4670; }
+  .dsh-sg { font-size: 13.5px; font-weight: 700; color: #8a90b0; margin: 18px 10px 6px; }
+  .dsh-ss { padding: 10px 12px; border-radius: 12px; font-size: 15.5px; font-weight: 700; background: #dfe7ff; color: var(--dsc-navy); margin-top: 4px; }
+  .dsh-ss.dim { background: transparent; color: #5b6590; font-weight: 500; }
+  .dsh-side-eco {
+    margin-top: auto; padding: 13px 14px; border-radius: 14px; background: rgba(255, 255, 255, 0.85);
+    border: 1px solid rgba(95, 124, 245, 0.16); display: flex; flex-direction: column; gap: 4px;
+  }
+  .dsh-side-eco b { font-size: 12px; color: var(--mint); letter-spacing: 0.02em; }
+  .dsh-side-eco span { font-size: 13.5px; font-weight: 700; color: var(--dsc-navy); }
+  .dsh-side-eco small { font-size: 12px; color: #67739e; }
+
+  .dsh-main { flex: 1; position: relative; padding: 26px 38px 24px; display: flex; flex-direction: column; overflow: hidden; }
+  .dsh-wp {
+    position: absolute; right: -36px; bottom: -10px; height: 730px; opacity: 0.25; pointer-events: none;
+    -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 32%);
+    mask-image: linear-gradient(to right, transparent 0%, #000 32%);
+  }
+  .dsh-conv { position: relative; z-index: 2; display: flex; flex-direction: column; gap: 15px; }
+  .dsh-umsg {
+    align-self: flex-end; max-width: 590px; padding: 14px 22px; border-radius: 20px;
+    background: linear-gradient(135deg, #e3eaffeb, #ffe9f3eb);
+    border: 1px solid rgba(95, 124, 245, 0.16); font-size: 18px; font-weight: 600;
+    color: var(--dsc-navy); line-height: 1.46; box-shadow: 0 5px 16px rgba(95, 124, 245, 0.08);
+  }
+  .dsh-proc { display: flex; align-items: center; gap: 10px; font-size: 16px; font-weight: 600; color: #5a6390; padding: 2px 4px; }
+  .dsh-proc .en { font-family: var(--font-mono); font-size: 13.5px; font-weight: 500; color: #707aa6; }
+  .dsh-tool {
+    display: flex; align-items: center; gap: 12px; padding: 13px 18px; border-radius: 15px;
+    background: rgba(255, 255, 255, 0.84); border: 1px solid rgba(95, 124, 245, 0.18); font-size: 16.5px; color: #36406b;
+  }
+  .dsh-tool code, .dsh-appr code {
+    font-family: var(--font-mono); font-size: 14px; font-weight: 600;
+    background: #eef0ff; color: #4a4fc4; padding: 4px 10px; border-radius: 8px;
+  }
+  .dsh-appr {
+    padding: 17px 20px; border-radius: 18px; background: #fffffffa;
+    border: 2px solid #ffb86b; box-shadow: 0 12px 28px rgba(255, 184, 107, 0.22);
+    font-size: 17.5px; color: var(--dsc-navy);
+  }
+  .dsh-appr-btns { display: flex; gap: 10px; margin-top: 13px; }
+  .dsh-btn { padding: 8px 22px; border-radius: 11px; font-size: 15.5px; font-weight: 700; background: #eef0ff; color: #5a6390; }
+  .dsh-btn.ok { background: linear-gradient(90deg, #7f8cff, #a88cff); color: #fff; box-shadow: 0 6px 14px rgba(127, 140, 255, 0.30); }
+  .dsh-composer {
+    position: relative; z-index: 2; margin-top: auto; height: 110px; border-radius: 20px; padding: 15px 20px;
+    display: flex; flex-direction: column; justify-content: space-between;
+    border: 1.8px solid transparent;
+    background: linear-gradient(#ffffffeb, #ffffffeb) padding-box, linear-gradient(120deg, var(--dsc-blue-soft), var(--dsc-pink)) border-box;
+    box-shadow: 0 10px 28px rgba(95, 124, 245, 0.14), 0 0 0 4px rgba(255, 143, 189, 0.08);
+  }
+  .dsh-comp-ph { font-size: 16px; color: #939cbe; font-weight: 500; }
+  .dsh-comp-row { display: flex; align-items: center; gap: 14px; font-size: 14.5px; font-weight: 600; color: #5a6390; }
+  .dsh-send-btn {
+    width: 36px; height: 36px; border-radius: 50%; display: grid; place-items: center; color: #fff; font-size: 17px; font-weight: 800;
+    background: linear-gradient(135deg, var(--dsc-blue), var(--dsc-pink)); box-shadow: 0 5px 14px rgba(255, 143, 189, 0.42);
+  }
+
+  /* Authentic dotted Korean mutter bubble above character */
+  #b-poster {
+    left: 1264px; top: 96px; width: 556px; z-index: 45;
+    padding: 19px 26px; border-radius: 22px;
+    border: 2.5px dashed #b9c6ff; background: #f7f8fff5; color: #46507d;
+    box-shadow: 0 16px 38px rgba(95, 124, 245, 0.17);
+  }
+  #b-poster::after {
+    content: ""; position: absolute; width: 18px; height: 18px;
+    background: #f7f8ff; border-right: 2.5px dashed #b9c6ff; border-bottom: 2.5px dashed #b9c6ff;
+    clip-path: polygon(100% 0, 100% 100%, 0 100%); transform: rotate(45deg);
+    bottom: -10px; left: 52%; margin-left: -9px;
+  }
+  .bk { display: flex; align-items: center; gap: 8px; font-size: 13.5px; font-weight: 700; color: var(--dsc-blue); margin-bottom: 6px; }
+  .bt { font-style: italic; font-weight: 700; font-size: 24px; color: #36416e; }
+</style>
+</head>
+<body>
+  <div id="bg" class="abs"></div>
+  <div id="bg-grid" class="abs"></div>
+  <div id="char-halo" class="abs"></div>
+  <div id="char-wrap" class="abs"></div>
+
+  <div id="hero-head" class="abs">
+    <div>
+      <div class="hero-ver glass"><b>v1.0.0</b><span>DeepSeek Harness 한국어 · Live2D 버튜버 플러그인</span></div>
+      <h1 class="poster-title">DeepSeek쟝 <span>Plugin v1.0.0</span></h1>
+    </div>
+    <div class="poster-pills">
+      <span class="p-pill glass">Live2D · 바깥 전신 펫</span>
+      <span class="p-pill glass">한국어 UI · 혼잣말</span>
+      <span class="p-pill glass" style="color:var(--mint)">VRAM -60~75% · Rust 2-A</span>
+    </div>
+  </div>
+
+  <div id="dsh-win" class="abs">
+    <div class="dsh-tb">
+      <span>☰</span><span>Application</span><span>Edit</span>
+      <div class="dsh-tb-ctl"><span>—</span><span>▢</span><span>✕</span></div>
+    </div>
+    <div class="dsh-body">
+      <div class="dsh-side">
+        <div class="dsh-brand">deepseek<b>HARNESS</b></div>
+        <div class="dsh-new-btn">⊕ 새 세션</div>
+        <div class="dsh-si">✧ 플러그인</div>
+        <div class="dsh-si">◷ 자동화 작업</div>
+        <div class="dsh-sg">작업 공간</div>
+        <div class="dsh-si">▢ 기본 작업 공간</div>
+        <div class="dsh-ss">서버 포트 설정 확인</div>
+        <div class="dsh-ss dim">지금 시각 확인</div>
+        <div class="dsh-side-eco">
+          <b>v1.0.0 PERFORMANCE</b>
+          <span>VRAM 53~85 MB · 대기 0 MB</span>
+          <small>Windows Rust 기본 자동 · 3D Beta</small>
+        </div>
+      </div>
+      <div class="dsh-main">
+        <img class="dsh-wp" src="assets/wallpaper.png" alt="">
+        <div class="dsh-conv">
+          <div class="dsh-umsg">로컬 서버 설정 파일에서 포트 번호를 확인하고, 필요한 명령을 실행해 줘.</div>
+          <div class="dsh-proc">
+            <span>⚙</span><b>요청 분석 중</b><span style="color:#b0b6d4">·</span>
+            <span class="en">Checking config/server.yaml to locate the listening port…</span>
+          </div>
+          <div class="dsh-tool">
+            <span>▸</span><b>명령 실행</b><code>Get-Content config/server.yaml</code>
+            <span style="margin-left:auto;font-size:14.5px;font-weight:700;color:#7c85b0">승인 대기</span>
+          </div>
+          <div class="dsh-appr">
+            <div style="display:flex;align-items:center;gap:10px">
+              <b>명령을 실행할까요?</b><span style="color:#8a90b0;font-size:15.5px">pwsh</span>
+              <code>Get-Content config/server.yaml</code>
+            </div>
+            <div class="dsh-appr-btns"><span class="dsh-btn ok">허용</span><span class="dsh-btn">거부</span></div>
+          </div>
+        </div>
+        <div class="dsh-composer">
+          <div class="dsh-comp-ph">메시지를 보내거나 작업을 만드세요. /로 명령, @로 파일이나 대화</div>
+          <div class="dsh-comp-row">
+            <span style="font-size:18px">＋</span>
+            <span style="display:inline-flex;align-items:center;gap:6px">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#5a6390" stroke-width="2.1"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/></svg>
+              작업 공간 안에서 수정
+            </span>
+            <span style="margin-left:auto;color:#4c5686">Gemma 4 26B A4B (Local)</span>
+            <span class="dsh-send-btn">↑</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="b-poster" class="abs">
+    <div class="bk">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+      <span>한국어 혼잣말 · Kanana 1.5 · Rust dsc-helper 4.3 MB</span>
+    </div>
+    <div class="bt">설정 파일에서 포트부터 찾아볼게요…</div>
+  </div>
+
+<script>
+let st = null;
+window.__ready = (async () => {
+  await document.fonts.ready;
+  st = await StagePro.create(1100, 1760, { blinkTimes: [] });
+  document.getElementById("char-wrap").appendChild(st.canvas);
+  st.setMood("idle");
+  st.look(-0.16, 0.06);
+  st.flashExp("blush", 3000);
+  st.play("sway", 2200, 1);
+  // Step cleanly to a bright smiling pose
+  for (let i = 1; i <= 36; i++) {
+    const ms = i * 33.333;
+    window.__setT(ms);
+    st.step(ms);
+  }
+  return { ok: true };
+})();
+const raf = () => new Promise((r) => requestAnimationFrame(() => r()));
+window.__frame = async () => { await raf(); };
+</script>
+</body>
+</html>
