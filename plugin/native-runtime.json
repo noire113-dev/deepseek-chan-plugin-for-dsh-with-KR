@@ -6,13 +6,13 @@
     "version": "0.11.1",
     "targets": {
       "win32-x64": {
-        "url": "",
-        "sha256": "",
+        "url": "https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/releases/download/native-v1.0.0/dsc-helper-win32-x64.tgz",
+        "sha256": "57934ee664f6069475b0df89923cfa643aae81a9cb22269677200bb2061e2b9a",
         "binary": "dsc-helper.exe"
       },
       "darwin-universal": {
-        "url": "",
-        "sha256": "",
+        "url": "https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/releases/download/native-v1.0.0/dsc-helper-darwin-universal.tgz",
+        "sha256": "d807d533e8b8f1ea3a55912c34adabbbac1b7b8b5998756eb8b44554454067fc",
         "binary": "dsc-helper"
       }
     }
@@ -22,13 +22,13 @@
     "version": "0.11.2",
     "targets": {
       "win32-x64": {
-        "url": "",
-        "sha256": "",
+        "url": "https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/releases/download/native-v1.0.0/dsc-pet-native-win32-x64.tgz",
+        "sha256": "25c7ff5bdcb7dcd3d6e725134afa021763d72e41daa19c947f954f5b7aa460b1",
         "binary": "dsc-pet-native.exe"
       },
       "darwin-universal": {
-        "url": "",
-        "sha256": "",
+        "url": "https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/releases/download/native-v1.0.0/dsc-pet-native-darwin-universal.tgz",
+        "sha256": "0f0a2b222a93fed5871e78058357114f0874dc4a05aa7824a4f624cd70eeb48c",
         "binary": "dsc-pet-native"
       }
     }
