@@ -1,0 +1,4 @@
+[[permission]]
+identifier = "allow-dsc-pet"
+description = "Allow dsc-pet custom IPC commands from dscpet origin"
+commands.allow = ["dsc_send", "dsc_config", "dsc_heartbeat"]

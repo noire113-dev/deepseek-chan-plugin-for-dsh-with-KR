@@ -77,4 +77,5 @@ export const NATIVE_MODES = [
 // 네이티브 사이드카 기본값 (M1: 첫 릴리즈는 모두 off)
 export const NATIVE_DEFAULTS = {
   nativeMutter: 'off',
+  nativePet: 'off',
 }

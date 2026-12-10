@@ -26,6 +26,7 @@ interface PluginSettings {
   mutterKo?: boolean
   mutterKoModel?: string
   nativeMutter?: string
+  nativePet?: string
   authCookieShort?: boolean
   idleSleep?: boolean
   idleSleepMinutes?: number | string
@@ -106,6 +107,7 @@ const perfTextureQualityOf = (value: unknown) => (value === 'balanced' || value 
 const perfRenderScaleOf = (value: unknown) => (value === 'balanced' || value === 'eco' ? value : 'sharp') as 'sharp' | 'balanced' | 'eco'
 const perfFpsModeOf = (value: unknown) => (value === 'adaptive' || value === 'eco30' ? value : 'unlimited') as 'unlimited' | 'adaptive' | 'eco30'
 const nativeMutterModeOf = (value: unknown) => (value === 'on' ? 'on' : 'off') as 'off' | 'on'
+const nativePetModeOf = (value: unknown) => (value === 'on' ? 'on' : 'off') as 'off' | 'on'
 // ---------- 단축키 ----------
 // 설정 칸을 눌러 원하는 키 조합을 그대로 눌러 등록하고, 실제 입력도 같은 규칙으로 해석한다.
 const SHORTCUT_HINT_ID = 'deepseek-harness-kr-shortcut-hint'
@@ -1129,7 +1131,19 @@ function settingsPage(ctx: DshContext, form: ConfigForm<PluginSettings>, updater
             onChange: (event) => change('perfMutterIdleMinutes', idleMinutes(event.target.value)) })),
         React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
           ? '설정한 시간 동안 혼잣말 요청이 없으면 로컬 LLM 워커 프로세스를 내려 약 2GB RAM을 돌려줍니다. 다음 혼잣말 때 자동으로 다시 불러옵니다.'
-          : 'Stops the local LLM worker after idle time to reclaim about 2 GB RAM, reloading automatically on the next mutter.')),
+          : 'Stops the local LLM worker after idle time to reclaim about 2 GB RAM, reloading automatically on the next mutter.'),
+        React.createElement('label', { style: row },
+          React.createElement('span', null, ko ? '바깥 펫 창 네이티브 엔진 (Tauri v2 · 실험)' : 'Outside pet native engine (Tauri v2 · experimental)'),
+          React.createElement('select', {
+            'aria-label': ko ? '바깥 펫 창 네이티브 엔진' : 'Outside pet native engine',
+            value: nativePetModeOf(state.value?.nativePet),
+            disabled: off,
+            onChange: (event: React.ChangeEvent<HTMLSelectElement>) => change('nativePet', nativePetModeOf(event.target.value)),
+          }, ...NATIVE_MODES.map((item) => React.createElement('option', { key: item.key, value: item.key }, ko ? item.ko : item.en)))),
+        React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
+          ? '기본값은 끄기(기존 Electron 펫 창)입니다. 켜면 Windows x64에서 실험적 Tauri v2 네이티브 펫(dsc-pet-native)을 처음 열 때 받아 실행합니다. macOS는 실기 검증 전까지 기존 Electron으로 유지되며, 다운로드 중이거나 기동·핸드셰이크에 실패하면 자동으로 Electron으로 폴백합니다.'
+          : 'Defaults to Off (legacy Electron pet window). When On, Windows x64 downloads and runs the experimental Tauri v2 native pet (dsc-pet-native) on first open. macOS stays on Electron until verified, and downloads or startup/handshake failures fall back to Electron automatically.'),
+        React.createElement(PetNativeStatus, { ko, on: nativePetModeOf(state.value?.nativePet) === 'on' })),
       React.createElement('section', { 'aria-label': ko ? '3D 모델 (실험)' : '3D model (experimental)', style: { display: 'grid', gap: 10, borderTop: '1px solid rgba(127,127,127,.25)', paddingTop: 14 } },
         React.createElement('strong', null, ko ? '3D 모델 (실험)' : '3D model (experimental)'),
         React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko ? 'avatar.json과 모델 파일이 있는 폴더를 지정하면 캐릭터를 3D로 표시합니다. 바깥 펫 창에도 적용됩니다. 비워 두면 기본 캐릭터를 사용합니다. 화면을 새로 불러오면 적용됩니다.' : 'Set a folder with avatar.json and the model to draw the character in 3D (including the outside pet window). Empty uses the default character. Applies on reload.'),
@@ -1357,6 +1371,82 @@ function MutterStatus({ ko, on, nativeOn }: { ko: boolean; on: boolean; nativeOn
   return React.createElement(React.Fragment, null,
     text ? React.createElement('p', { style: { margin: 0, fontWeight: 600 }, role: 'status' }, text) : null,
     nativeText ? React.createElement('p', { style: { margin: 0, opacity: 0.85 }, role: 'status' }, nativeText) : null)
+}
+
+/** 호스트가 알려 주는 네이티브 dsc-pet-native 상태 (/deepseek-harness-kr/status petNative) */
+interface PetNativeState {
+  mode?: string
+  engine?: string
+  petState?: string
+  lastFallbackReason?: string | null
+  version?: string | null
+  phase?: string
+  progress?: { done?: number; total?: number; ratio?: number }
+  ready?: boolean
+  failed?: boolean
+  reason?: string | null
+}
+/**
+ * 네이티브 Tauri v2 펫(dsc-pet-native) 상태 한 줄 (nativePet이 켜져 있을 때만 표시)
+ */
+function petNativeStatusText(pet: PetNativeState | null | undefined, ko: boolean) {
+  if (!pet) return ''
+  const pct = pet.progress?.total
+    ? Math.min(100, Math.floor((pet.progress.done ?? 0) / pet.progress.total * 100))
+    : Math.min(100, Math.floor((pet.progress?.ratio ?? 0) * 100))
+  const ver = pet.version ? ` v${pet.version}` : ''
+  if (pet.phase === 'downloading') {
+    return ko ? `네이티브 펫 받는 중… ${pct}% (완료 전까지 Electron 사용)` : `Downloading native pet… ${pct}% (using Electron meanwhile)`
+  }
+  if (pet.phase === 'verifying' || pet.phase === 'extracting') {
+    return ko ? '네이티브 펫 무결성 검증·설치 중…' : 'Verifying and installing native pet…'
+  }
+  if (pet.phase === 'failed' || pet.failed) {
+    return (ko ? '네이티브 펫 실패로 Electron 자동 폴백됨' : 'Fell back to Electron after native pet failure')
+      + (pet.reason ? ` (${pet.reason})` : '')
+  }
+  if (pet.phase === 'unavailable') {
+    if (pet.reason === 'macos-unverified') {
+      return ko ? '네이티브 펫: macOS 실기 검증 전이라 Electron 사용 중' : 'Native pet: using Electron on macOS until verified'
+    }
+    if (pet.reason === 'unsupported-platform') {
+      return ko ? '네이티브 펫: 미지원 플랫폼이라 Electron 사용 중' : 'Native pet: unsupported platform, using Electron'
+    }
+    if (pet.reason === 'unconfigured') {
+      return ko ? '네이티브 펫: 배포 바이너리 미설정 · Electron 사용 중' : 'Native pet: release binary not configured, using Electron'
+    }
+    return (ko ? '네이티브 펫 사용 불가 · Electron 사용 중' : 'Native pet unavailable · using Electron')
+      + (pet.reason ? ` (${pet.reason})` : '')
+  }
+  if (pet.phase === 'error') {
+    return (ko ? '네이티브 펫 내려받기 오류 · Electron 사용 중' : 'Native pet download error · using Electron')
+      + (pet.reason ? ` (${pet.reason})` : '')
+  }
+  if (pet.phase === 'ready') {
+    if (pet.engine === 'native') {
+      return ko ? `네이티브 펫(Tauri v2 dsc-pet-native${ver}) 활성` : `Native pet active (Tauri v2 dsc-pet-native${ver})`
+    }
+    return ko ? `네이티브 펫(Tauri v2 dsc-pet-native${ver}) 준비 완료` : `Native pet ready (Tauri v2 dsc-pet-native${ver})`
+  }
+  return ko ? '네이티브 펫 대기 중 (처음 열 때 온디맨드 설치)' : 'Native pet idle (downloads on first open)'
+}
+function PetNativeStatus({ ko, on }: { ko: boolean; on: boolean }) {
+  const [text, setText] = React.useState('')
+  React.useEffect(() => {
+    if (!on) { setText(''); return }
+    let stopped = false
+    const read = async () => {
+      try {
+        const response = await window.fetch('/deepseek-harness-kr/status', { cache: 'no-store' })
+        const body = response.ok ? await response.json() as { petNative?: PetNativeState } : null
+        if (!stopped) setText(petNativeStatusText(body?.petNative, ko))
+      } catch { /* 상태를 못 읽으면 표시만 생략 */ }
+    }
+    void read()
+    const timer = window.setInterval(read, 2000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [on, ko])
+  return text ? React.createElement('p', { style: { margin: 0, opacity: 0.85 }, role: 'status' }, text) : null
 }
 
 /**

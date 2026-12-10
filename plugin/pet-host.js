@@ -14,6 +14,7 @@ import { homedir, tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { DEFAULT_PROTOCOL, verifyHello } from './native-runtime.js'
 
 export const PET_PATH = '/deepseek-harness-kr/pet'
 const PET_APP = fileURLToPath(new URL('../pet/', import.meta.url))
@@ -230,6 +231,22 @@ function afterStderr(spawned, done) {
  */
 const exitDetail = (code, signal, stderr) => ({ ...(typeof code === 'number' ? { code } : {}), ...(signal ? { signal } : {}), ...(stderr ? { stderr } : {}) })
 
+/**
+ * 네이티브 펫 프로세스 종료 코드·시그널을 영구 실패 사유로 분류 (M10)
+ * @param {number | null | undefined} code
+ * @param {string | null | undefined} signal
+ * @returns {string}
+ */
+export function classifyPetExit(code, signal) {
+  if (signal === 'SIGILL' || code === 0xC000001D || code === -1073741795 || code === 132) {
+    return 'STATUS_ILLEGAL_INSTRUCTION'
+  }
+  if (signal === 'SIGKILL' || code === 137) return 'SIGKILL'
+  if (signal) return `signal:${signal}`
+  if (typeof code === 'number' && code !== 0) return `exit-code:${code}`
+  return 'early-exit'
+}
+
 const READY_TIMEOUT = 15000   // 보통 2~3초. 이 안에 ready가 없으면 시작 도중 멈춘 것으로 봄 (macOS 서명·보안 정책 변화 등)
 const TASKPOLICY = '/usr/sbin/taskpolicy'
 
@@ -270,16 +287,57 @@ const defaultBase = (platform = process.platform) => platform === 'darwin'
  * @param {() => Record<string, unknown>} [options.perf] 호스트 성능·절약 설정 읽기 ({ textureQuality, renderScale, fpsMode })
  * @param {() => number} [options.idleExitMs] 숨김 상태 유휴 자동 종료 시간(ms, 0 이하이면 종료 안 함)
  * @param {number} [options.quitGraceMs] quit 메시지 후 강제 종료 유예 시간(ms)
+ * @param {() => 'off' | 'on' | string} [options.nativeMode] 네이티브(Tauri v2) 펫 opt-in 설정 읽기 (기본 'off')
+ * @param {(() => boolean) | null} [options.nativeReady] 부작용 없이 네이티브 바이너리 준비 완료 여부만 확인 (exe가 없을 때 supported 판정용)
+ * @param {(() => ({ executable: string, version: string, protocol?: number } | null | Promise<{ executable: string, version: string, protocol?: number } | null>)) | null} [options.nativePrepare] 준비된 dsc-pet-native 조회·온디맨드 백그라운드 준비 트리거
+ * @param {(version: string, reason: string) => void} [options.onNativeFailure] 네이티브 기동·핸드셰이크·크래시 실패 영구 기록 콜백
+ * @param {number} [options.protocol] M3 hello 핸드셰이크 기대 프로토콜 버전 (기본 1)
+ * @param {number} [options.heartbeatTimeoutMs] 네이티브 기동 후 heartbeat 무응답 감지 시간(ms, 0 이하 = 끄기)
  */
-export function createPetManager({ assets, exe = electronExecutable(), platform = process.platform, base = defaultBase(platform), app = PET_APP, spawnImpl = spawn, prepare = prepareRuntime, readyTimeout = READY_TIMEOUT, authTimeout = 5000, avatarDir = () => '', perf = () => ({}), idleExitMs = () => 0, quitGraceMs = 1500 } = {}) {
-  const supported = supportedOn(platform, exe)
+export function createPetManager({
+  assets,
+  exe = electronExecutable(),
+  platform = process.platform,
+  base = defaultBase(platform),
+  app = PET_APP,
+  spawnImpl = spawn,
+  prepare = prepareRuntime,
+  readyTimeout = READY_TIMEOUT,
+  authTimeout = 5000,
+  avatarDir = () => '',
+  perf = () => ({}),
+  idleExitMs = () => 0,
+  quitGraceMs = 1500,
+  nativeMode = () => 'off',
+  nativeReady = null,
+  nativePrepare = null,
+  onNativeFailure = () => {},
+  protocol = DEFAULT_PROTOCOL,
+  heartbeatTimeoutMs = 0,
+} = {}) {
+  const legacySupported = supportedOn(platform, exe)
+  const hasReadyNative = () => nativeMode() === 'on' && typeof nativeReady === 'function' && nativeReady() === true
+  const isSupported = () => legacySupported || hasReadyNative()
   // seq: 마지막으로 연 회차 (새로 불러온 화면이 이어받음), disposed: 플러그인이 내려감 (시작 도중이면 펫을 띄우지 않음)
   let child = /** @type {PetChild | null} */ (null), server = /** @type {import('node:net').Server | null} */ (null), socket = /** @type {import('node:net').Socket | null} */ (null), starting = /** @type {Promise<void> | null} */ (null), state = 'none', seq = /** @type {number | undefined} */ (undefined), disposed = false, endpoint = /** @type {Awaited<ReturnType<typeof createEndpoint>> | null} */ (null)
+  /** @type {'none' | 'electron' | 'native'} */
+  let activeEngine = 'none'
+  /** @type {{ executable: string, version: string, protocol: number } | null} */
+  let activeNative = null
+  let nativeHelloOk = false
+  let startupReady = false
+  let lastFallbackReason = /** @type {string | null} */ (null)
   let readyTimer = /** @type {NodeJS.Timeout | null} */ (null)   // 띄운 펫이 ready를 보내지 않으면(시작 도중 멈춤) 끝내고 다음 시도에 맡김
   let idleTimer = /** @type {NodeJS.Timeout | null} */ (null)
   let quitTimer = /** @type {NodeJS.Timeout | null} */ (null)
+  let heartbeatTimer = /** @type {NodeJS.Timeout | null} */ (null)
   let idleExiting = false
   const events = /** @type {PetMessage[]} */ ([]), outbox = /** @type {PetMessage[]} */ ([])
+  // 네이티브 기동 도중 실패 시 같은 seq·열기/명령 상태를 Electron으로 그대로 이어서 재시도하기 위한 보관(M10)
+  let openGen = 0
+  let lastOpenMsg = /** @type {PetMessage | null} */ (null)
+  let lastPerfBody = /** @type {{ perf?: unknown } | null | undefined} */ (null)
+  const pendingCmds = /** @type {PetMessage[]} */ ([])
   // 3D 모델: 창 안 캐릭터가 쓰는 렌더러(warm·open 본문 avatar = { enabled, outline })와 지금 폴더 설정을 합쳐 펫 프로세스에 보냄 (바뀔 때만)
   let avatarWanted = /** @type {{ enabled?: unknown, outline?: unknown }} */ ({ enabled: false }), avatarSent = /** @type {string | null} */ (null)
   const DEFAULT_PERF_KEY = JSON.stringify({ type: 'perf', textureQuality: 'original', renderScale: 'sharp', fpsMode: 'unlimited' })
@@ -289,6 +347,9 @@ export function createPetManager({ assets, exe = electronExecutable(), platform 
   const cancelIdleExit = () => {
     clearTimeout(/** @type {NodeJS.Timeout | undefined} */ (idleTimer)); idleTimer = null
     clearTimeout(/** @type {NodeJS.Timeout | undefined} */ (quitTimer)); quitTimer = null
+  }
+  const clearHeartbeatTimer = () => {
+    clearTimeout(/** @type {NodeJS.Timeout | undefined} */ (heartbeatTimer)); heartbeatTimer = null
   }
   const scheduleIdleExit = () => {
     cancelIdleExit()
@@ -308,18 +369,71 @@ export function createPetManager({ assets, exe = electronExecutable(), platform 
     }, ms)
     idleTimer.unref?.()
   }
-  /** 펫 프로세스로 메시지 보내기. 인증 전 시작 중이면 outbox 에 모아 두고, 시작도 안 했으면 버림 @param {PetMessage} message */
-  const write = (message) => {
-    if (socket) socket.write(JSON.stringify(message) + '\n')
-    else if (starting) outbox.push(message)
+  const canSendNow = () => Boolean(socket && (activeEngine !== 'native' || nativeHelloOk))
+  const flushOutbox = () => {
+    if (!canSendNow()) return
+    for (const pending of outbox.splice(0)) write(pending)
   }
-  /** 펫 프로세스 메시지 처리: 상태 갱신, 우선순위 되돌리기, 알림 쌓기(최근 100개까지) @param {PetMessage | null | undefined} message 펫이 보낸 JSON (모양은 여기서 확인) */
-  const onMessage = (message) => {
+  /** 펫 프로세스로 메시지 보내기. 인증·hello 전 시작 중이면 outbox 에 모아 두고, 시작도 안 했으면 버림 @param {PetMessage} message */
+  const write = (message) => {
+    if (canSendNow()) /** @type {import('node:net').Socket} */ (socket).write(JSON.stringify(message) + '\n')
+    else if (starting || state === 'starting') outbox.push(message)
+  }
+  /**
+   * 네이티브 기동 후 heartbeat 감시 타이머 재설정 (heartbeatTimeoutMs > 0일 때만 동작)
+   * @param {PetChild | null} targetChild
+   * @param {{ version: string } | null} targetNative
+   * @param {(version: string, reason: string) => void} reportOnce
+   */
+  const touchHeartbeat = (targetChild, targetNative, reportOnce) => {
+    clearHeartbeatTimer()
+    if (!targetChild || !targetNative || activeEngine !== 'native' || !startupReady) return
+    if (!Number.isFinite(heartbeatTimeoutMs) || heartbeatTimeoutMs <= 0) return
+    heartbeatTimer = setTimeout(() => {
+      heartbeatTimer = null
+      if (child !== targetChild || activeEngine !== 'native' || disposed) return
+      const closedSeq = seq
+      reportOnce(targetNative.version, 'heartbeat-timeout')
+      lastFallbackReason = 'heartbeat-timeout'
+      reset()
+      try { targetChild.kill() } catch {}
+      events.push({ type: 'closed', seq: closedSeq, reason: 'heartbeat-timeout' })
+    }, heartbeatTimeoutMs)
+    heartbeatTimer.unref?.()
+  }
+  /**
+   * 펫 프로세스 메시지 처리: 상태 갱신, 우선순위 되돌리기, 알림 쌓기(최근 100개까지)
+   * @param {PetMessage | null | undefined} message 펫이 보낸 JSON (모양은 여기서 확인)
+   * @param {(version: string, reason: string) => void} [reportNativeOnce]
+   */
+  const onMessage = (message, reportNativeOnce) => {
     if (!message || typeof message.type !== 'string') return
+    if (activeEngine === 'native' && startupReady && activeNative && reportNativeOnce) {
+      touchHeartbeat(child, activeNative, reportNativeOnce)
+    }
+    if (message.type === 'heartbeat') return
     // 시작이 끝났으니 보통 우선순위로. 보일 때도 한 번 더 (나중에 생긴 자식 프로세스까지)
     if ((message.type === 'ready' || message.type === 'shown') && platform === 'darwin' && child?.pid) restorePriority(child.pid).catch(() => {})
     // clearTimeout 은 null 도 받지만 @types/node 시그니처에는 없어 캐스트
-    if (message.type === 'ready') { clearTimeout(/** @type {NodeJS.Timeout | undefined} */ (readyTimer)); readyTimer = null }
+    if (message.type === 'ready') {
+      clearTimeout(/** @type {NodeJS.Timeout | undefined} */ (readyTimer)); readyTimer = null
+      startupReady = true
+      lastOpenMsg = null
+      pendingCmds.length = 0
+      if (activeEngine === 'native' && activeNative && reportNativeOnce) {
+        touchHeartbeat(child, activeNative, reportNativeOnce)
+      }
+    }
+    if (
+      activeEngine === 'native' &&
+      activeNative &&
+      reportNativeOnce &&
+      (message.type === 'process-failed' || (message.type === 'log' && message.processFailed === true))
+    ) {
+      lastFallbackReason = 'webview-process-failed'
+      reportNativeOnce(activeNative.version, 'webview-process-failed')
+      if (message.type === 'process-failed') return
+    }
     if (message.type === 'ready' || message.type === 'hidden') { state = 'hidden'; scheduleIdleExit() }
     else if (message.type === 'shown') { state = 'shown'; cancelIdleExit() }
     if (message.type !== 'ready') events.push(message)
@@ -330,17 +444,102 @@ export function createPetManager({ assets, exe = electronExecutable(), platform 
   /** 타이머·연결·서버·연결 지점 정리와 상태 초기화 (프로세스는 끝내지 않음) */
   const reset = () => {
     clearTimeout(/** @type {NodeJS.Timeout | undefined} */ (readyTimer)); readyTimer = null
+    clearHeartbeatTimer()
     cancelIdleExit()
     idleExiting = false
     for (const connection of connections) connection.destroy()
     connections.clear()
     socket?.destroy()
-    child = null; socket = null; starting = null; state = 'none'; outbox.length = 0; avatarSent = null; perfSent = DEFAULT_PERF_KEY
+    child = null; socket = null; starting = null; state = 'none'; activeEngine = 'none'; activeNative = null
+    nativeHelloOk = false; startupReady = false
+    outbox.length = 0; avatarSent = null; perfSent = DEFAULT_PERF_KEY
     server?.close(); server = null
     endpoint?.cleanup().catch(() => {}); endpoint = null
   }
-  /** 펫 프로세스 시작 (이미 시작 중·시작함이면 같은 Promise). 연결 지점 열기 → 런타임 준비 → 실행 → ready 시간 제한 예약 */
-  const start = () => starting ??= (async () => {
+  /**
+   * 펫 프로세스 시작 (이미 시작 중·시작함이면 같은 Promise).
+   * M10: nativeMode==='on'이고 준비된 네이티브 바이너리가 있으면 먼저 시도하고,
+   * 기동 단계(spawn·hello·조기 종료·ready 시간 초과)에서 실패하면 영구 실패를 기록한 뒤
+   * 같은 seq·열기 상태를 보존해 Electron으로 자동 폴백한다.
+   * @param {{ forceLegacy?: boolean }} [opts]
+   */
+  const start = ({ forceLegacy = false } = {}) => starting ??= (async () => {
+    /** @type {{ executable: string, version: string, protocol: number } | null} */
+    let nativeTarget = null
+    if (!forceLegacy && nativeMode() === 'on' && typeof nativePrepare === 'function') {
+      try {
+        const candidate = await nativePrepare()
+        if (candidate && typeof candidate.executable === 'string' && candidate.executable && typeof candidate.version === 'string' && candidate.version) {
+          nativeTarget = {
+            executable: candidate.executable,
+            version: candidate.version,
+            protocol: typeof candidate.protocol === 'number' ? candidate.protocol : protocol,
+          }
+        }
+      } catch (error) {
+        note(`native pet prepare failed, falling back to Electron: ${/** @type {Error} */ (error)?.message ?? error}`)
+      }
+    }
+    if (disposed) throw new Error('disposed')
+    if (!nativeTarget && !legacySupported) {
+      throw new Error('pet runtime unavailable')
+    }
+
+    const useNative = Boolean(nativeTarget)
+    const expectedProtocol = nativeTarget?.protocol ?? protocol
+    let failureReported = false
+    /** @param {string} version @param {string} reason */
+    const reportNativeOnce = (version, reason) => {
+      if (failureReported) return
+      failureReported = true
+      try { onNativeFailure(version, reason) } catch {}
+    }
+
+    /**
+     * 네이티브 기동 단계(ready 이전) 실패 처리: 실패 기록 → 네이티브 정리 → 같은 seq로 Electron 자동 재시도(M10).
+     * @param {PetChild | null} failedChild
+     * @param {string} reason
+     * @param {string} errorMessage
+     * @param {Record<string, unknown>} [detail]
+     */
+    const failNativeStartup = (failedChild, reason, errorMessage, detail = {}) => {
+      if (disposed) return
+      if (failedChild && child !== failedChild) return
+      if (!nativeTarget) return
+      const savedGen = openGen
+      const savedSeq = seq
+      const savedOpen = lastOpenMsg
+      const savedPerf = lastPerfBody
+      const savedCmds = pendingCmds.slice()
+      lastFallbackReason = reason
+      reportNativeOnce(nativeTarget.version, reason)
+      reset()
+      seq = savedSeq
+      try { failedChild?.kill() } catch {}
+      if (!legacySupported) {
+        lastOpenMsg = null
+        pendingCmds.length = 0
+        events.push({ type: 'error', message: errorMessage, seq: savedSeq, ...detail })
+        return
+      }
+      note(`native pet (${nativeTarget.version}) startup failed (${reason}); falling back to Electron`)
+      void start({ forceLegacy: true }).then(() => {
+        if (disposed) return
+        syncPerf(savedPerf)
+        syncAvatar(null)
+        // 폴백 대기 도중 hide()나 새 open(seq=N+1)이 왔으면 예전 open/cmd를 덮어쓰거나 재생하지 않는다
+        if (openGen !== savedGen || seq !== savedSeq || lastOpenMsg !== savedOpen) return
+        if (savedOpen) write(savedOpen)
+        for (const cmd of savedCmds) write(cmd)
+      }).catch((fallbackError) => {
+        if (openGen === savedGen) {
+          lastOpenMsg = null
+          pendingCmds.length = 0
+        }
+        events.push({ type: 'error', message: String(/** @type {Error} */ (fallbackError)?.message ?? fallbackError), seq: savedSeq })
+      })
+    }
+
     const pipeEndpoint = endpoint = await createEndpoint(platform)
     const pipe = pipeEndpoint.path
     const secret = randomBytes(32).toString('hex')
@@ -364,8 +563,19 @@ export function createPetManager({ assets, exe = electronExecutable(), platform 
             authenticated = true; clearTimeout(timer); socket = connection
             server?.close()
             for (const other of connections) if (other !== connection) other.destroy()
-            for (const pending of outbox.splice(0)) write(pending)
-          } else onMessage(message)
+            if (!useNative) flushOutbox()
+          } else if (useNative && !nativeHelloOk) {
+            const check = verifyHello(message, expectedProtocol)
+            if (!check.ok) {
+              connection.destroy()
+              failNativeStartup(child, `hello-${check.reason}`, `native pet hello handshake failed: ${check.reason}`)
+              return
+            }
+            nativeHelloOk = true
+            flushOutbox()
+          } else {
+            onMessage(message, reportNativeOnce)
+          }
         }
         if (Buffer.byteLength(buffer) > 1024 * 1024) connection.destroy()
       })
@@ -377,31 +587,85 @@ export function createPetManager({ assets, exe = electronExecutable(), platform 
     const pipeServer = server
     await new Promise((resolve, reject) => { pipeServer.once('error', reject); pipeServer.once('close', () => reject(new Error('disposed'))); pipeServer.listen(pipe, /** @type {() => void} */ (resolve)) })
     if (disposed) throw new Error('disposed')
-    // supported(=exe 있음)일 때만 start 가 불림
-    const petExecutable = await prepare(/** @type {string} */ (exe), base, app)
+    const petExecutable = nativeTarget
+      ? nativeTarget.executable
+      : await prepare(/** @type {string} */ (exe), base, app)
     if (disposed) throw new Error('disposed')
     const options = petSpawn(platform)
     options.env.DSC_PET_SECRET = secret
-    const spawned = child = spawnImpl(petExecutable, [`--dsc-pipe=${pipe}`, `--dsc-assets=${assets}`], options)
+    let spawned
+    try {
+      spawned = spawnImpl(petExecutable, [`--dsc-pipe=${pipe}`, `--dsc-assets=${assets}`], options)
+    } catch (spawnError) {
+      if (useNative && nativeTarget) {
+        const msg = String(/** @type {Error} */ (spawnError)?.message ?? spawnError)
+        const savedSeq = seq
+        lastFallbackReason = 'spawn-error'
+        reportNativeOnce(nativeTarget.version, 'spawn-error')
+        reset()
+        if (legacySupported && !disposed) {
+          note(`native pet (${nativeTarget.version}) spawn threw (${msg}); falling back to Electron`)
+          seq = savedSeq
+          await start({ forceLegacy: true })
+          return
+        }
+      }
+      throw spawnError
+    }
+    child = spawned
+    activeEngine = useNative ? 'native' : 'electron'
+    activeNative = nativeTarget
+    nativeHelloOk = !useNative
+    startupReady = false
     if (platform === 'darwin' && spawned?.pid) lowerPriority(spawned.pid)
     state = 'starting'
     // 지금 회차 번호를 붙여, 창 안 쪽이 이전 회차에 쌓인 종료 알림으로 진행 중인 따라오기를 끊지 않게 함. 이미 다른 프로세스로 바뀌었으면 무시
     const stderrTail = captureOutput(spawned)
     spawned.once('exit', (code, signal) => {
       if (child !== spawned) return
+      if (useNative && nativeTarget && !startupReady && !idleExiting) {
+        const reason = classifyPetExit(code, signal)
+        failNativeStartup(spawned, reason, `native pet exited before ready (${reason})`, exitDetail(code, signal, stderrTail()))
+        return
+      }
       const closedSeq = seq
-      const reason = idleExiting ? { reason: 'idle' } : {}
+      const wasIdle = idleExiting
+      if (useNative && nativeTarget && !wasIdle && !disposed && (signal || (typeof code === 'number' && code !== 0))) {
+        const reason = classifyPetExit(code, signal)
+        lastFallbackReason = reason
+        reportNativeOnce(nativeTarget.version, reason)
+      }
+      const reason = wasIdle ? { reason: 'idle' } : {}
       reset(); afterStderr(spawned, () => events.push({ type: 'closed', seq: closedSeq, ...reason, ...exitDetail(code, signal, stderrTail()) }))
     })
-    spawned.once('error', (error) => { if (child !== spawned) return; reset(); events.push({ type: 'error', message: error.message, seq }) })
+    spawned.once('error', (error) => {
+      if (child !== spawned) return
+      if (useNative && nativeTarget && !startupReady) {
+        const code = /** @type {NodeJS.ErrnoException} */ (error)?.code
+        failNativeStartup(spawned, code ? `spawn:${code}` : 'spawn-error', error.message)
+        return
+      }
+      if (useNative && nativeTarget && !disposed) {
+        const code = /** @type {NodeJS.ErrnoException} */ (error)?.code
+        const reason = code ? `spawn:${code}` : 'spawn-error'
+        lastFallbackReason = reason
+        reportNativeOnce(nativeTarget.version, reason)
+      }
+      reset(); events.push({ type: 'error', message: error.message, seq })
+    })
     readyTimer = setTimeout(() => {
       if (child !== spawned || state !== 'starting') return
+      if (useNative && nativeTarget) {
+        failNativeStartup(spawned, 'ready-timeout', 'native pet did not become ready', exitDetail(null, null, stderrTail()))
+        return
+      }
       reset(); try { spawned.kill() } catch {}
       events.push({ type: 'error', message: 'pet did not become ready', seq, ...exitDetail(null, null, stderrTail()) })
     }, readyTimeout)
   })().catch((error) => { const started = child; reset(); started?.kill(); events.push({ type: 'error', message: error.message }); throw error })
   /** 펫 프로세스에 성능·절약 설정 보내기 (바뀌었을 때만, avatar보다 먼저 보내 pageConfig가 한 번에 받게 함) @param {{ perf?: unknown } | null | undefined} body */
   const syncPerf = (body) => {
+    if (body?.perf && typeof body.perf === 'object') lastPerfBody = body
     const live = /** @type {Record<string, unknown>} */ (perf() || {})
     const fromBody = body?.perf && typeof body.perf === 'object' ? /** @type {Record<string, unknown>} */ (body.perf) : {}
     /** @param {string} key */
@@ -431,11 +695,22 @@ export function createPetManager({ assets, exe = electronExecutable(), platform 
     /** 지금 상태·회차·쌓인 알림 @param drain true면 쌓인 알림을 비우며 돌려줌, false면 알림 대신 빈 목록 */
     status(drain = true) {
       if (state !== 'none') syncPerf(null)
-      return { supported, state, seq, events: drain ? events.splice(0) : [] }
+      return { supported: isSupported(), state, seq, events: drain ? events.splice(0) : [] }
+    },
+    /** /deepseek-harness-kr/status 진단 노출용 런타임 정보 */
+    runtimeInfo() {
+      return {
+        mode: nativeMode() === 'on' ? 'on' : 'off',
+        engine: activeEngine,
+        version: activeNative?.version ?? null,
+        state,
+        supported: isSupported(),
+        lastFallbackReason,
+      }
     },
     /** 숨긴 채로 펫 프로세스 미리 띄우기 (지원할 때만) @param {{ avatar?: unknown, perf?: unknown } | null} [body] */
     async warm(body) {
-      if (!supported) return
+      if (!isSupported()) return
       cancelIdleExit()
       const alreadyRunning = state !== 'none'
       await start()
@@ -446,22 +721,39 @@ export function createPetManager({ assets, exe = electronExecutable(), platform 
     },
     /** 펫 창 열기 (필요하면 먼저 시작). 정수 seq 만 이 회차 번호로 기억 @param {OpenBody | null | undefined} body */
     async open(body) {
-      if (!supported) return
+      if (!isSupported()) return
       cancelIdleExit()
+      openGen++
+      pendingCmds.length = 0
+      seq = Number.isInteger(body?.seq) ? /** @type {OpenBody} */ (body).seq : undefined   // 정수 seq 가 있으면 body 도 있음
+      const openMessage = { type: 'open', from: body?.from, to: body?.to, follow: body?.follow === true, grab: body?.grab, seq }
+      if (state === 'none' || state === 'starting') lastOpenMsg = openMessage
       await start()
       syncPerf(body)
       syncAvatar(body)
-      seq = Number.isInteger(body?.seq) ? /** @type {OpenBody} */ (body).seq : undefined   // 정수 seq 가 있으면 body 도 있음
-      write({ type: 'open', from: body?.from, to: body?.to, follow: body?.follow === true, grab: body?.grab, seq })   // grab: 따라오기에서 커서가 몸을 잡은 자리
+      if (state === 'starting') lastOpenMsg = openMessage
+      write(openMessage)   // grab: 따라오기에서 커서가 몸을 잡은 자리
     },
     /** 창 안 캐릭터의 명령 목록 전달 (배열이고 펫 프로세스가 있을 때만) @param {unknown} list */
-    send(list) { if (Array.isArray(list) && state !== 'none') { syncPerf(null); write({ type: 'cmd', list }) } },
+    send(list) {
+      if (Array.isArray(list) && state !== 'none') {
+        syncPerf(null)
+        const msg = { type: 'cmd', list }
+        if (state === 'starting') pendingCmds.push(msg)
+        write(msg)
+      }
+    },
     /** 펫 창 숨기기 (펫 프로세스가 있을 때만) */
-    hide() { if (state !== 'none') write({ type: 'hide' }) },
+    hide() {
+      openGen++
+      lastOpenMsg = null
+      pendingCmds.length = 0
+      if (state !== 'none') write({ type: 'hide' })
+    },
     /** 유휴 종료 설정 변경 반영 (호스트 설정 동기화용) */
     refreshIdleExit() { if (state === 'hidden') scheduleIdleExit(); else cancelIdleExit() },
     /** 플러그인 내려감: 시작 도중이면 띄우지 않게 표시, 정리 뒤 펫 프로세스 종료 */
-    dispose() { disposed = true; const running = child; reset(); try { running?.kill() } catch {} },
+    dispose() { disposed = true; openGen++; lastOpenMsg = null; pendingCmds.length = 0; const running = child; reset(); try { running?.kill() } catch {} },
   }
 }
 
