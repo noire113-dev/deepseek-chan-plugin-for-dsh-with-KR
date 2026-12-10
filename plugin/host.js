@@ -32,7 +32,7 @@ export const inject = ['webServer', 'connection']
  */
 /**
  * 설정 중 이 파일이 읽는 값 (volatile 참조일 수 있어 readLive로 읽음)
- * @typedef {{ tts?: unknown, appIcon?: unknown, avatarModelDir?: unknown, mutterKo?: unknown, mutterKoModel?: unknown, nativeMutter?: unknown, authCookieShort?: unknown, perfPetPrewarm?: unknown, perfPetIdleExitMinutes?: unknown, perfTextureQuality?: unknown, perfRenderScale?: unknown, perfFpsMode?: unknown, perfMutterIdleMinutes?: unknown }} HostConfig
+ * @typedef {{ tts?: unknown, appIcon?: unknown, avatarModelDir?: unknown, mutterKo?: unknown, mutterKoModel?: unknown, nativeMutter?: unknown, nativePet?: unknown, authCookieShort?: unknown, perfPetPrewarm?: unknown, perfPetIdleExitMinutes?: unknown, perfTextureQuality?: unknown, perfRenderScale?: unknown, perfFpsMode?: unknown, perfMutterIdleMinutes?: unknown }} HostConfig
  */
 
 // 말풍선 음성(TTS). 설정 화면이 쓰는 값은 모두 volatile이어야 한다(Settings는 volatile 필드만 쓴다).
@@ -138,6 +138,8 @@ export const Config = z.object({
   perfMutterIdleMinutes: z.number().min(0).max(60).default(PERF_DEFAULTS.perfMutterIdleMinutes).volatile(),
   // 실험: 한국어 혼잣말 네이티브(Rust dsc-helper) 엔진 (M1: 기본 off = 기존 legacy, macOS 검증 전 강제 legacy, 실패 시 자동 폴백)
   nativeMutter: z.union(NATIVE_MODES.map(({ key }) => z.const(key))).default(NATIVE_DEFAULTS.nativeMutter).volatile(),
+  // 실험: 바깥 펫 창 네이티브(Tauri v2 dsc-pet-native) 엔진 (M1: 기본 off = 기존 Electron, macOS 검증 전 강제 legacy, 실패 시 자동 폴백)
+  nativePet: z.union(NATIVE_MODES.map(({ key }) => z.const(key))).default(NATIVE_DEFAULTS.nativePet).volatile(),
 })
 export const ASSET_PATH = '/deepseek-harness-kr/assets'
 /** 호스트 쪽 진단 상태 조회 경로 (설정 화면이 시작 후 한 번 읽어 콘솔에 남김) */
@@ -217,9 +219,9 @@ export function createStatusHandler(read, rejection) {
 /**
  * 플러그인 시작: 자산·음성·펫 경로 등록, 앱 바로가기 아이콘 동기화
  * @param {HostContext} ctx @param {HostConfig | undefined} config 플러그인 설정 (volatile 참조가 섞임)
- * @param {{ applyIcon?: typeof applyShortcutIcon, avatarCacheDir?: string, nativeRuntime?: ReturnType<typeof createNativeRuntime>, mutterRuntime?: ReturnType<typeof createMutterRuntime> }} [options] 앱 아이콘 적용 함수·AO 캐시 폴더·런타임 대체 (시험용, DSH는 넘기지 않음)
+ * @param {{ applyIcon?: typeof applyShortcutIcon, avatarCacheDir?: string, nativeRuntime?: ReturnType<typeof createNativeRuntime>, mutterRuntime?: ReturnType<typeof createMutterRuntime>, petOptions?: Parameters<typeof createPetManager>[0] }} [options] 앱 아이콘 적용 함수·AO 캐시 폴더·런타임·펫 옵션 대체 (시험용, DSH는 넘기지 않음)
  */
-export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheDir, nativeRuntime: injectedNativeRuntime, mutterRuntime: injectedMutterRuntime } = {}) {
+export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheDir, nativeRuntime: injectedNativeRuntime, mutterRuntime: injectedMutterRuntime, petOptions } = {}) {
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: ASSET_PATH, handler: createAssetHandler() }), 'deepseek-harness-kr: assets')
   // 말풍선 음성: 설정 화면에서 바꾼 값(volatile)을 요청마다 다시 읽는다. 꺼져 있으면 404.
   registerSpeechRoutes(ctx, () => normalizeTts(readLive(config?.tts)))
@@ -260,6 +262,16 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
   // 네이티브 사이드카 런타임(M1/S8): macVerified=false로 macOS는 검증 전까지 강제 legacy, 기동 시점에는 절대 내려받지 않음
   const nativeRuntime = injectedNativeRuntime ?? createNativeRuntime({ log, macVerified: false })
   const readNativeMutterMode = () => (readLive(config?.nativeMutter) === 'on' ? 'on' : 'off')
+  const readNativePetMode = () => (readLive(config?.nativePet) === 'on' ? 'on' : 'off')
+  /** 현재 활성 펫 매니저의 런타임 진단 정보 조회 (pet effect 수명과 연동) */
+  let petRuntimeInfo = () => ({
+    mode: readNativePetMode(),
+    engine: /** @type {'none' | 'electron' | 'native'} */ ('none'),
+    version: /** @type {string | null} */ (null),
+    state: 'none',
+    supported: false,
+    lastFallbackReason: /** @type {string | null} */ (null),
+  })
   const readCustomModel = () => {
     const model = readLive(config?.mutterKoModel)
     return typeof model === 'string' ? model.trim().replace(/^"|"$/g, '') : ''
@@ -371,19 +383,30 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: STATUS_PATH,
-    handler: createStatusHandler(() => ({
-      appIcon: appIconProblem,
-      mutterKo: {
-        ...runtime.status(),
-        model: mutter.status(),
-        native: {
-          mode: readNativeMutterMode(),
-          engine: mutter.engine(),
-          ...nativeRuntime.status().helper,
+    handler: createStatusHandler(() => {
+      const nativeStatus = nativeRuntime.status()
+      const petRt = petRuntimeInfo()
+      return {
+        appIcon: appIconProblem,
+        mutterKo: {
+          ...runtime.status(),
+          model: mutter.status(),
+          native: {
+            mode: readNativeMutterMode(),
+            engine: mutter.engine(),
+            ...nativeStatus.helper,
+          },
         },
-      },
-      native: nativeRuntime.status(),
-    }), rejection),
+        petNative: {
+          ...nativeStatus.pet,
+          mode: petRt.mode,
+          engine: petRt.engine,
+          petState: petRt.state,
+          lastFallbackReason: petRt.lastFallbackReason,
+        },
+        native: nativeStatus,
+      }
+    }, rejection),
   }), 'deepseek-harness-kr: status')
   ctx.effect(() => {
     const readPetIdleMs = () => {
@@ -395,7 +418,38 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
       renderScale: readLive(config?.perfRenderScale),
       fpsMode: readLive(config?.perfFpsMode),
     })
-    const pet = createPetManager({ assets, avatarDir: () => readLive(config?.avatarModelDir), perf: readPetPerf, idleExitMs: readPetIdleMs })
+    /**
+     * 온디맨드 네이티브 펫 준비(S8/M1): 펫을 실제로 열거나 워밍할 때만 호출된다(DSH 기동 시 절대 호출 안 됨).
+     * 이미 설치돼 있으면 실행 파일 정보를 반환하고, 미설치면 백그라운드 다운로드만 시작한 뒤 이번 세션은 Electron으로 즉시 실행한다.
+     * macOS(macVerified=false)·미지원 플랫폼·실패 버전은 다운로드 없이 즉시 null(Electron 폴백)을 반환한다.
+     */
+    const prepareNativePet = () => {
+      if (readNativePetMode() !== 'on') return null
+      const info = nativeRuntime.check('pet')
+      if (info.ok && info.ready) {
+        return { executable: info.executable, version: info.version, protocol: info.protocol }
+      }
+      if (info.ok && !info.ready) {
+        void nativeRuntime.ensure('pet').catch((error) => {
+          log('네이티브 dsc-pet-native 준비 실패(Electron 유지): ' + (error?.message ?? error))
+        })
+      }
+      return null
+    }
+    const pet = createPetManager({
+      assets,
+      avatarDir: () => readLive(config?.avatarModelDir),
+      perf: readPetPerf,
+      idleExitMs: readPetIdleMs,
+      nativeMode: readNativePetMode,
+      nativeReady: () => nativeRuntime.check('pet').ready,
+      nativePrepare: prepareNativePet,
+      onNativeFailure: (version, reason) => {
+        try { nativeRuntime.recordFailure('pet', version, reason) } catch {}
+      },
+      ...petOptions,
+    })
+    petRuntimeInfo = () => pet.runtimeInfo()
     const unregister = ctx.webServer.register({ kind: 'prefix', path: PET_PATH, handler: createPetHandler(pet, rejection) })
     let lastIdle = readPetIdleMs()
     const timer = setInterval(() => {
@@ -403,7 +457,12 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
       if (next !== lastIdle) { lastIdle = next; pet.refreshIdleExit() }
     }, 4000)
     timer.unref?.()
-    return () => { clearInterval(timer); unregister?.(); pet.dispose() }
+    return () => {
+      clearInterval(timer)
+      unregister?.()
+      pet.dispose()
+      petRuntimeInfo = () => ({ mode: readNativePetMode(), engine: 'none', version: null, state: 'none', supported: false, lastFallbackReason: null })
+    }
   }, 'deepseek-harness-kr: pet')
   // 앱 아이콘(Windows 바로가기·macOS 앱 Finder 아이콘): 켜면 시작할 때·플러그인 업데이트 후에 적용하고, 끄면 원래 아이콘으로 되돌린다.
   // 설정은 volatile이라 몇 초마다 확인해 바뀐 경우에만 실행한다(같은 값이면 아무 것도 하지 않음).

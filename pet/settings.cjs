@@ -83,7 +83,8 @@ var NATIVE_MODES = [
   { key: "on", ko: "켜기 (실험 · Rust 네이티브 엔진, 실패 시 자동 폴백)", en: "On (experimental · Rust native engine, auto-fallback)" }
 ];
 var NATIVE_DEFAULTS = {
-  nativeMutter: "off"
+  nativeMutter: "off",
+  nativePet: "off"
 };
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
