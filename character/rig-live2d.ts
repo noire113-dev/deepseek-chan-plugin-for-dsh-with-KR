@@ -5,6 +5,12 @@ import { meshBounds, meshHit } from "./hit.ts";
 import { DEFAULT_GAZE } from "./gaze.ts";
 import { clamp } from "./motion.ts";
 import { log } from "./log.ts";
+import {
+  computeRenderResolution,
+  createSequentialSetupEssentials,
+  destroyDownscaledTextures,
+  normalizeTextureQuality,
+} from "./texture-downscale.ts";
 import type { Lifetime } from "./lifetime.ts";
 import type { CharacterPrefs, Spring } from "./types.ts";
 import type { AvatarRig, RigFeature, RigMetrics, TouchShape } from "./rig.ts";
@@ -33,8 +39,9 @@ export async function createLive2DRig({ base, life, pet, prefs, canvas, W, H, ch
   chestDrag: { lift: Spring; shift: Spring };
 }): Promise<AvatarRig | null> {
   const BASE = base;
+  const resolveResolution = (k: number) => computeRenderResolution(devicePixelRatio || 1, k, W, H, prefs.perf?.renderScale);
   // 티커는 스스로 rAF를 돌지 않는다(autoStart: false). 배치 루프(raf)가 배치 바로 뒤에 같은 프레임에서 app.ticker.update로 갱신·그리기를 돌린다
-  const app = new PIXI.Application({ view: canvas, width: W, height: H, sharedTicker: false, autoStart: false, backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: (devicePixelRatio || 1) * 1.5 });   // 1.5배로 그려 줄여 보여 줌
+  const app = new PIXI.Application({ view: canvas, width: W, height: H, sharedTicker: false, autoStart: false, backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: resolveResolution(1) });
   /**
    * PIXI 상호작용 매니저(InteractionManager)의 Ticker.system 구독 켜고 끄기
    * PIXI 상호작용은 쓰지 않음(autoInteract: false, 터치 판정은 hitAt). 이 구독은 app.ticker를 멈춰도 프레임마다 화면을 깨우므로 배치 루프가 쉬는 동안만 끔
@@ -42,9 +49,46 @@ export async function createLive2DRig({ base, life, pet, prefs, canvas, W, H, ch
    * @param on true면 구독 켬
    */
   const systemTicker = (on: boolean) => { try { app.renderer.plugins.interaction.useSystemTicker = on; } catch {} };
-  life.add(() => app.destroy(true, { children: true }));   // 플러그인을 끄면 PIXI 앱·WebGL 자원 해제
-  const model = await PIXI.live2d.Live2DModel.from(BASE + MODEL_FILES.model, { autoUpdate: false, autoInteract: false, idleMotionGroup: MODEL_FILES.idleMotionGroup });
-  if (life.stopped) { model.destroy(); return null; }
+  let savedSystemMaxFps: number | null = null;
+  let lastAppliedMaxFps: number | null = null;
+  const setMaxFps = (fps: number) => {
+    const next = Number.isFinite(fps) && fps > 0 ? fps : 0;
+    if (next === lastAppliedMaxFps) return;
+    try {
+      const ticker = PIXI.Ticker?.system;
+      if (!ticker || typeof ticker.maxFPS !== "number") return;
+      if (savedSystemMaxFps === null) savedSystemMaxFps = ticker.maxFPS;
+      ticker.maxFPS = next;
+      lastAppliedMaxFps = next;
+    } catch {}
+  };
+  const downscaled = { textures: [] as any[], canvases: [] as HTMLCanvasElement[] };
+  life.add(() => {
+    if (savedSystemMaxFps !== null) {
+      try { if (PIXI.Ticker?.system) PIXI.Ticker.system.maxFPS = savedSystemMaxFps; } catch {}
+      savedSystemMaxFps = null;
+      lastAppliedMaxFps = null;
+    }
+    app.destroy(true, { children: true });
+    destroyDownscaledTextures(downscaled);
+  });   // 플러그인을 끄면 PIXI 앱·WebGL·다운스케일 캔버스 자원 해제
+  const textureQuality = normalizeTextureQuality(prefs.perf?.textureQuality);
+  let model: any;
+  const factory = PIXI.live2d?.Live2DFactory;
+  const middlewares = factory?.live2DModelMiddlewares;
+  const origSetup = factory?.setupEssentials;
+  const setupIndex = textureQuality !== "original" && Array.isArray(middlewares) && origSetup ? middlewares.indexOf(origSetup) : -1;
+  if (setupIndex >= 0) {
+    middlewares[setupIndex] = createSequentialSetupEssentials(textureQuality, downscaled);
+    try {
+      model = await PIXI.live2d.Live2DModel.from(BASE + MODEL_FILES.model, { autoUpdate: false, autoInteract: false, idleMotionGroup: MODEL_FILES.idleMotionGroup });
+    } finally {
+      middlewares[setupIndex] = origSetup;
+    }
+  } else {
+    model = await PIXI.live2d.Live2DModel.from(BASE + MODEL_FILES.model, { autoUpdate: false, autoInteract: false, idleMotionGroup: MODEL_FILES.idleMotionGroup });
+  }
+  if (life.stopped) { model.destroy(); destroyDownscaledTextures(downscaled); return null; }
   app.stage.addChild(model);
   // 전용 티커로 모델도 갱신하고 긴 프레임은 제한
   app.ticker.add(() => model.update(Math.min(app.ticker.deltaMS, 100)), undefined, PIXI.UPDATE_PRIORITY.HIGH);
@@ -382,9 +426,10 @@ export async function createLive2DRig({ base, life, pet, prefs, canvas, W, H, ch
       }
       return ((y - model.y) / model.scale.y - y0) / (y1 - y0) < GEOMETRY.chibiHeadBottom ? "head" : "body";
     },
-    setResolution(k) { const res = DPR * Math.max(1, k); if (app.renderer.resolution === res) return; app.renderer.resolution = res; app.renderer.resize(W, H); },
+    setResolution(k) { const res = typeof resolveResolution === "function" ? resolveResolution(k) : DPR * Math.max(1, k); if (app.renderer.resolution === res) return; app.renderer.resolution = res; app.renderer.resize(W, H); },
     resetClock() { app.ticker.lastTime = performance.now(); },
     tick(time) { app.ticker.update(time); },
     systemTicker,
+    setMaxFps,
   };
 }

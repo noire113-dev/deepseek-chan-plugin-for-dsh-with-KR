@@ -37,8 +37,12 @@ export interface PetLinkDeps {
   onConfig(key: string, value: unknown): void;
   snapshot(): PetMessage[];
   dragMessages(): PetMessage[];
-  dockState(): { dock: unknown; outfit: unknown; avatar?: unknown };
+  dockState(): { dock: unknown; outfit: unknown; avatar?: unknown; perf?: unknown };
   avatar?(): unknown;
+  /** 바깥 펫 창에 넘길 성능·절약 설정 (warm·open에 실어 부트 설정 동기화) */
+  perf?(): unknown;
+  /** 백그라운드 미리 띄우기 허용 여부 (false면 온디맨드 기동, 기본 true) */
+  prewarm?(): boolean;
   dragKey(): string;
   /** 어깨 꾹 누르기로 옮기기 켜짐 여부 (없으면 켜짐) */
   shoulderGrab?(): boolean;
@@ -62,7 +66,7 @@ export interface PetLink {
   toggle(): void;
 }
 /** 펫 창 알림 하나 */
-interface PetEvent { type: string; seq?: number; list?: unknown; message?: unknown; code?: unknown; signal?: unknown; stderr?: unknown; level?: unknown; text?: unknown }
+interface PetEvent { type: string; seq?: number; list?: unknown; message?: unknown; code?: unknown; signal?: unknown; stderr?: unknown; level?: unknown; text?: unknown; reason?: unknown }
 
 /** 펫 창 연결 생성 (start()를 불러야 조회·주기 동작 시작) */
 export function createPetLink(deps: PetLinkDeps): PetLink {
@@ -83,7 +87,12 @@ export function createPetLink(deps: PetLinkDeps): PetLink {
    */
   link.post = (path, body = {}) => {
     deps.onUse();
-    if ((path === "warm" || path === "open") && deps.avatar) body = { ...(body as object), avatar: deps.avatar() };   // 펫 창도 창 안과 같은 렌더러(Live2D·3D)로
+    if (path === "warm" || path === "open") {
+      const extra: Record<string, unknown> = {};
+      if (deps.avatar) extra.avatar = deps.avatar();   // 펫 창도 창 안과 같은 렌더러(Live2D·3D)로
+      if (deps.perf) extra.perf = deps.perf();         // 펫 창도 창 안과 같은 성능·절약 설정으로
+      if (Object.keys(extra).length) body = { ...(body as object), ...extra };
+    }
     return fetch(url! + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
       // 숨기라고 보낸 직후 응답은 아직 shown일 수 있다 (펫 프로세스가 숨기 전). 그대로 믿으면, 창 안으로 돌아온 뒤에는 조회를 쉬므로
       // 다음 단축키가 '다른 화면이 연 펫 창'으로 잘못 보고 숨은 펫 창을 이어받아 캐릭터가 사라진다
@@ -106,7 +115,7 @@ export function createPetLink(deps: PetLinkDeps): PetLink {
   const report = (event: PetEvent) => {
     const stderr = event.stderr ? ["\n" + String(event.stderr)] : [];
     if (event.type === "error") log.warnOnce(`error:${event.message}`, "펫 창 오류:", event.message, ...stderr);
-    else if (event.type === "closed" && ((event.code ?? 0) !== 0 || event.signal)) {
+    else if (event.type === "closed" && event.reason !== "idle" && ((event.code ?? 0) !== 0 || event.signal)) {
       const exit = [event.code !== undefined && `code ${event.code}`, event.signal && `signal ${event.signal}`].filter(Boolean).join(", ");
       log.warnOnce(`closed:${exit}`, `펫 프로세스 비정상 종료 (${exit}):`, ...stderr);
     }
@@ -183,9 +192,14 @@ export function createPetLink(deps: PetLinkDeps): PetLink {
     if (link.opening && now() - link.opening > 15000) link.opening = 0;   // 펫 창이 끝내 안 뜨면 포기
     if (!link.open && !link.opening && !link.follow) return;
     if (link.open || link.follow) {
-      const { dock, outfit, avatar } = deps.dockState();
-      const sig = JSON.stringify([dock, outfit, avatar]);
-      if (sig !== link.last) { link.last = sig; link.queue.push(["dock", [dock]], ["outfit", [outfit]]); if (avatar !== undefined) link.queue.push(["avatar", [avatar]]); }
+      const { dock, outfit, avatar, perf } = deps.dockState();
+      const sig = JSON.stringify([dock, outfit, avatar, perf]);
+      if (sig !== link.last) {
+        link.last = sig;
+        link.queue.push(["dock", [dock]], ["outfit", [outfit]]);
+        if (avatar !== undefined) link.queue.push(["avatar", [avatar]]);
+        if (perf !== undefined) link.queue.push(["perf", [perf]]);
+      }
       // 이동 보조 키 설정이 바뀌면 펫 창에도 알려 줌 (펫 창은 설정 파일을 읽지 않는다)
       const dragNow = deps.dragKey(), shoulderNow = deps.shoulderGrab?.() !== false, dragSig = dragNow + "|" + shoulderNow;
       if (dragSig !== link.dragMod) { link.dragMod = dragSig; link.queue.push(["drag", [dragNow, shoulderNow]]); }
@@ -204,10 +218,11 @@ export function createPetLink(deps: PetLinkDeps): PetLink {
      * @param tries 호스트 지원 여부를 다시 물어본 횟수 (8번까지)
      */
     const warmUp = (tries = 0): void => {
+      if (deps.prewarm?.() === false) return;
       if (link.open || link.follow || (link.supported && link.petState !== "none")) return;
       if (!link.supported) { link.poll(); if (tries < 8) setTimeout(() => warmUp(tries + 1), 3000); return; }   // 호스트가 늦게 뜨면 처음 조회가 실패했을 수 있어 다시 물어봄 (지원 안 하면 포기)
       if (!deps.idle()) { setTimeout(() => warmUp(tries), 3000); return; }
-      ((globalThis as any).requestIdleCallback || ((callback: () => void) => setTimeout(callback, 0)))(() => { if (link.petState === "none") link.post("warm"); }, { timeout: 5000 });
+      ((globalThis as any).requestIdleCallback || ((callback: () => void) => setTimeout(callback, 0)))(() => { if (deps.prewarm?.() !== false && link.petState === "none") link.post("warm"); }, { timeout: 5000 });
     };
     setTimeout(warmUp, 5000);
     setInterval(link.tick, 150);

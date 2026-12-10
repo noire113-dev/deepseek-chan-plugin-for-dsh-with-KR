@@ -13,6 +13,7 @@ import { chordDown, chordWithinGrace, chordUp, type Chord } from "./chord.ts";
 import { clamp, noise, S, spring, addGesture, blinkClose } from "./motion.ts";
 import { readStatus, scanAddedNode, readThought, thoughtLine, thoughtSentence } from "./harness-signals.ts";
 import { createPetLink, type PetMessage } from "./pet-link.ts";
+import { createFramePacer, targetFpsFor } from "./frame-pacing.ts";
 import { log } from "./log.ts";
 import { parseSyllables } from "./speech.ts";
 import { createLive2DRig, loadLive2DScripts } from "./rig-live2d.ts";
@@ -83,7 +84,7 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
     } catch { /* 파일이 없거나 깨지면 빈 상태로 동작 */ }
   })();
   const prefs: CharacterPrefs = { ...initialPrefs };
-  const hooks: { syncPageHidden?: () => void; togglePet?: () => void; toggleCanvas?: () => boolean; canvasHidden?: () => boolean } = {};   // 모델이 준비된 뒤 채워지는 동작 (펫 창·캔버스 토글, 패널 숨김 반영)
+  const hooks: { syncPageHidden?: () => void; syncPerf?: () => void; togglePet?: () => void; toggleCanvas?: () => boolean; canvasHidden?: () => boolean } = {};   // 모델이 준비된 뒤 채워지는 동작 (펫 창·캔버스 토글, 패널 숨김·성능 반영)
   let petUsed = false;   // 이 화면에서 바깥 펫 창을 쓴 적이 있는지 (내려갈 때 펫 창도 숨긴다)
   const previousDsc = window.__dsc;
   life.add(() => {
@@ -179,7 +180,7 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
       let chestFrom: { x: number; y: number; id: number; h: number[] } | null = null, chestPulling = false;
       // 모델(렌더러) 통로: 모델 불러오기·크기 값·표정 파일·터치용 메시 판정·그리기는 rig가 맡고, 아래 동작 코드는 rig로만 모델에 씀 (character/rig.ts)
       const rig = AVATAR
-        ? await (window.DscRigThree?.createThreeRig({ base: new URL(pet ? "__avatar/" : "../avatar/", new URL(BASE, location.href)).href, life, canvas, W, H, pet: !!pet, outlineNormals: prefs.avatar?.outline, tuning: () => prefs.avatar })
+        ? await (window.DscRigThree?.createThreeRig({ base: new URL(pet ? "__avatar/" : "../avatar/", new URL(BASE, location.href)).href, life, canvas, W, H, pet: !!pet, outlineNormals: prefs.avatar?.outline, tuning: () => prefs.avatar, perf: () => prefs.perf })
           .catch((error) => { log.warnOnce("rig-three-load", "3D 모델을 불러오지 못했습니다 (avatarModelDir·avatar.json 확인):", error); return null; }) ?? null)
         : await createLive2DRig({ base: BASE, life, pet, prefs, canvas, W, H, chestDrag: { lift: dragLift, shift: dragShift } });
       if (!rig) return;   // 불러오는 사이 꺼졌거나 3D 모델을 못 불러왔으면 여기서 멈춤
@@ -235,6 +236,10 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
         voice: () => voiceState,
         /** 펫 창도 같은 렌더러로: 3D 모델 사용 여부·외곽선 (창 안 캐릭터가 처음 뜰 때 정한 값) */
         avatar: () => ({ enabled: AVATAR, outline: prefs.avatar?.outline }),
+        /** 펫 창도 같은 성능·절약 설정으로 */
+        perf: () => prefs.perf,
+        /** 백그라운드 미리 띄우기 허용 여부 (false면 온디맨드 기동) */
+        prewarm: () => prefs.perf?.petPrewarm !== false,
         /** 시작 연출이 끝났고 작업 중이 아니며 화면이 보이는 상태 여부 */
         idle: () => intro.phase === "done" && !running && !document.hidden,
         /** 캔버스만 숨김 상태 여부 */
@@ -1012,6 +1017,26 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
        */
       const hideChipVisible = ({ pet = PET, isHidden = hidden, mobileHiddenNow = mobileHidden() } = {}) => !pet && isHidden && !mobileHiddenNow && !pageHiddenNow();
       let placeErrorWarned = false;
+      const framePacer = createFramePacer();
+      let lastInteractionAt = 0;
+      const markInteraction = () => { lastInteractionAt = performance.now(); };
+      addEventListener("pointermove", markInteraction, { passive: true });
+      addEventListener("pointerdown", markInteraction, { passive: true });
+      const fpsActiveNow = () => drag.on || !!drag.pending || petTracking || walking() || walk.phase === "recover" || !!free.anim
+        || intro.phase !== "done" || bubble.classList.contains("show") || voiceState?.speaking === true
+        || performance.now() - lastInteractionAt < 1000;
+      const paceRaf = (time: number) => {
+        const fpsMode = prefs.perf?.fpsMode;
+        const activeNow = fpsMode && fpsMode !== "unlimited" ? fpsActiveNow() : true;
+        rig.setMaxFps?.(targetFpsFor(fpsMode, activeNow));
+        return framePacer.shouldRender(time, fpsMode, activeNow);
+      };
+      hooks.syncPerf = () => {
+        framePacer.reset();
+        rig.setMaxFps?.(targetFpsFor(prefs.perf?.fpsMode, fpsActiveNow()));
+        lastPlaceKey = "";
+        setRes(shown.k || 1);
+      };
       // 배치 루프를 쉬는 중인지. 숨은 펫 창과, 펫 창이 대신 보여 주는 동안의 창 안 캐릭터는 배치할 것이 없으므로 쉬고 다시 필요해지면 wakeRaf로 깨운다
       let rafIdle = false;
       /** 쉬고 있던 배치 루프 깨우기 */
@@ -1022,6 +1047,7 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
        */
       const raf = (time: number) => {
         if (rafIdle) { systemTicker(false); return; }   // 펫/link/패널 때문에 쉬는 중이면 예약된 프레임도 즉시 쉰다
+        if (typeof paceRaf === "function" && !paceRaf(time)) { requestAnimationFrame(raf); return; }
         if (hidden) {
           // 설정이 바뀌어도 복구 칩이 따라가게 한다 (모바일 숨김 설정이면 칩을 남기지 않는다)
           syncHideChip();
@@ -3012,7 +3038,12 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
           win: { l: Math.round(topLeft.x), t: Math.round(topLeft.y), r: Math.round(bottomRight.x), b: Math.round(bottomRight.y) },
         };
         // 3D 모델이면 눈썹 세기·부드러움 같은 조절값도 펫 창에 (설정에서 바꾸면 바로 반영)
-        return { dock, outfit: prefs.outfit || {}, avatar: AVATAR ? { browScale: prefs.avatar?.browScale, browSmooth: prefs.avatar?.browSmooth } : undefined };
+        return {
+          dock,
+          outfit: prefs.outfit || {},
+          avatar: AVATAR ? { browScale: prefs.avatar?.browScale, browSmooth: prefs.avatar?.browSmooth } : undefined,
+          perf: prefs.perf ? { renderScale: prefs.perf.renderScale, fpsMode: prefs.perf.fpsMode } : undefined,
+        };
       };
       /** 단축키로 펫 창을 열 자리: 지금 그린 자리 (잠들었거나 그린 적이 없으면 제자리), 화면 좌표 */
       const petOpenScreenPose = () => {
@@ -3110,6 +3141,8 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
           outfit: (args: any[]) => { prefs.outfit = args[0]; renderPetPanel(); petSyncMenu(); },
           /** 3D 모델 조절값(눈썹 세기·부드러움) 반영. 모델 사용 여부·외곽선은 시작 설정 그대로 */
           avatar: (args: any[]) => { const value = args[0]; if (value && typeof value === "object") prefs.avatar = { ...prefs.avatar, browScale: value.browScale, browSmooth: value.browSmooth }; },
+          /** 성능·절약 설정(FPS·해상도) 실시간 반영 */
+          perf: (args: any[]) => { const value = args[0]; if (value && typeof value === "object") { prefs.perf = { ...prefs.perf, ...value }; hooks.syncPerf?.(); } },
           /** 붙을 자리 갱신 */
           dock: (args: any[]) => { petDock = args[0]; },
           /** 외부 음성 상태 반영 */
@@ -3210,8 +3243,10 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
     /** 플러그인 설정 변경 반영. 패널 숨김(pageHidden)이 바뀌면 바로 숨김/복구 */
     setPrefs(next) {
       const pageChanged = "pageHidden" in next && next.pageHidden !== prefs.pageHidden;
+      const perfChanged = "perf" in next && JSON.stringify(next.perf) !== JSON.stringify(prefs.perf);
       Object.assign(prefs, next);
       if (pageChanged) hooks.syncPageHidden?.();
+      if (perfChanged) hooks.syncPerf?.();
       if ("extra" in next) {
         if (next.extra?.enabled && !extraLoaded) void loadExtra();
         else if (!next.extra?.enabled && extraLoaded) restoreBase();
