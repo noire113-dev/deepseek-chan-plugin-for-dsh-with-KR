@@ -707,3 +707,76 @@ test('S9 호환: plugin/native-runtime.js는 동적 import 없이 정적 import�
   const rels = [...source.matchAll(staticImport)].map((m) => m[1])
   assert.deepEqual(rels, ['./native-runtime.json'])
 })
+
+test('동적 macVerified 콜백 · 호출별 allowUnverifiedMacos · clearFailures() 동작 검증', async () => {
+  const baseDir = await mkdtemp(join(tmpdir(), 'dsc-native-mac-dyn-'))
+  const macHelperTgz = makeTgz([{ name: 'dsc-helper', content: 'macho-helper-bin', mode: 0o755 }])
+  const macPetTgz = makeTgz([{ name: 'dsc-pet-native', content: 'macho-pet-bin', mode: 0o755 }])
+  const server = await startLocalServer({
+    '/mac-helper.tgz': macHelperTgz,
+    '/mac-pet.tgz': macPetTgz,
+  })
+  try {
+    const manifest = buildManifest({
+      helperMac: { url: `${server.baseUrl}/mac-helper.tgz`, sha256: sha256Hex(macHelperTgz), binary: 'dsc-helper' },
+      petMac: { url: `${server.baseUrl}/mac-pet.tgz`, sha256: sha256Hex(macPetTgz), binary: 'dsc-pet-native' },
+    })
+
+    let macOptIn = false
+    const rt = createNativeRuntime({
+      platform: 'darwin',
+      arch: 'arm64',
+      baseDir,
+      manifest,
+      macVerified: () => macOptIn,
+    })
+
+    // 1) 실패 파일이 없을 때 clearFailures()는 디스크에 아무 파일도 쓰지 않는다
+    rt.clearFailures()
+    await assert.rejects(stat(join(baseDir, 'failed-versions.json')))
+
+    // 2) macOptIn=false일 때는 macos-unverified, 호출별 allowUnverifiedMacos=true는 즉시 허용
+    assert.equal(rt.platform, 'darwin')
+    assert.equal(rt.arch, 'arm64')
+    assert.equal(rt.status().macVerified, false)
+    assert.equal(rt.status().helper.reason, 'macos-unverified')
+    assert.equal(rt.check('helper').reason, 'macos-unverified')
+    assert.equal(rt.check('helper', { allowUnverifiedMacos: true }).ok, true)
+    assert.equal(rt.status({ allowUnverifiedMacos: true }).macVerified, true)
+    assert.equal(rt.status({ allowUnverifiedMacos: true }).helper.phase, 'idle')
+
+    // 3) 동적 콜백을 true로 전환하면 재시작 없이 즉시 macOS universal 바이너리 설치 가능
+    macOptIn = true
+    assert.equal(rt.status().macVerified, true)
+    const installed = await rt.ensure('helper')
+    assert.equal(installed.ok, true)
+    assert.equal(installed.targetKey, 'darwin-universal')
+    assert.equal(server.hits['/mac-helper.tgz'], 1)
+
+    // 4) 실패 기록 후 macOptIn을 false로 내리면 status()는 failed 대신 unavailable/macos-unverified로 표시
+    rt.recordFailure('helper', '0.11.1', 'SIGILL')
+    rt.recordFailure('pet', '0.11.2', 'ready-timeout')
+    assert.equal(rt.status().helper.phase, 'failed')
+    macOptIn = false
+    assert.equal(rt.status().helper.phase, 'unavailable')
+    assert.equal(rt.status().helper.reason, 'macos-unverified')
+
+    // 5) clearFailures('helper')는 helper만 비우고, clearFailures()는 남은 pet까지 모두 비운다
+    macOptIn = true
+    rt.clearFailures('helper')
+    assert.equal(rt.isFailed('helper', '0.11.1'), false)
+    assert.equal(rt.isFailed('pet', '0.11.2'), true)
+    assert.equal(rt.status().helper.phase, 'ready')
+
+    rt.clearFailures()
+    assert.equal(rt.isFailed('pet', '0.11.2'), false)
+    assert.equal(rt.status().pet.phase, 'idle')
+    // 디스크에도 초기화된 상태가 반영되어 새 인스턴스에서도 실패가 남아 있지 않다
+    const rtReloaded = createNativeRuntime({ platform: 'darwin', arch: 'arm64', baseDir, manifest, macVerified: true })
+    assert.equal(rtReloaded.isFailed('helper', '0.11.1'), false)
+    assert.equal(rtReloaded.isFailed('pet', '0.11.2'), false)
+  } finally {
+    await server.close()
+    await rm(baseDir, { recursive: true, force: true })
+  }
+})

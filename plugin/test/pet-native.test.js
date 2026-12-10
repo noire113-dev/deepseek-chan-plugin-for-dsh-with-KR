@@ -82,17 +82,20 @@ function makeMockSpawner(onSpawn) {
   return { spawnImpl, launches, cleanup }
 }
 
-test('Config.nativePet와 shared/settings.js: 기본값은 off이고 volatile이며 PERF_DEFAULTS는 유지된다', () => {
-  assert.deepEqual(NATIVE_MODES.map((m) => m.key), ['off', 'on'])
-  assert.equal(NATIVE_DEFAULTS.nativePet, 'off')
+test('Config.nativePet와 shared/settings.js: Option 1 기본값은 auto / nativeMacosTest=false이며 PERF_DEFAULTS는 유지된다', () => {
+  assert.deepEqual(NATIVE_MODES.map((m) => m.key), ['auto', 'on', 'off'])
+  assert.equal(NATIVE_DEFAULTS.nativePet, 'auto')
+  assert.equal(NATIVE_DEFAULTS.nativeMacosTest, false)
   assert.equal('nativePet' in PERF_DEFAULTS, false)
 
   const defaults = Config({})
   assert.equal(typeof defaults.nativePet?.get, 'function')
-  assert.equal(readLive(defaults.nativePet), 'off')
+  assert.equal(typeof defaults.nativeMacosTest?.get, 'function')
+  assert.equal(readLive(defaults.nativePet), 'auto')
+  assert.equal(readLive(defaults.nativeMacosTest), false)
 
-  const enabled = Config({ nativePet: 'on' })
-  assert.equal(readLive(enabled.nativePet), 'on')
+  assert.equal(readLive(Config({ nativePet: 'on' }).nativePet), 'on')
+  assert.equal(readLive(Config({ nativePet: 'off' }).nativePet), 'off')
 
   assert.equal(classifyPetExit(0xC000001D, null), 'STATUS_ILLEGAL_INSTRUCTION')
   assert.equal(classifyPetExit(null, 'SIGILL'), 'STATUS_ILLEGAL_INSTRUCTION')
@@ -460,7 +463,11 @@ test('host.js 연동: 기동 시 pet 네이티브 다운로드 0회, /status pet
       )
       assert.equal(statusCode, 200)
       const payload = JSON.parse(statusBody)
+      assert.equal(payload.platform, 'darwin')
+      assert.equal(payload.arch, 'arm64')
+      assert.equal(payload.nativeMacosTest, false)
       assert.equal(payload.petNative.mode, 'on')
+      assert.equal(payload.petNative.effective, false)
       assert.equal(payload.petNative.phase, 'unavailable')
       assert.equal(payload.petNative.reason, 'macos-unverified')
       assert.equal(payload.native.pet.reason, 'macos-unverified')
@@ -643,7 +650,7 @@ test('host.js 온디맨드 정책: Windows 데스크톱에서도 기동 시 다�
     const spawnedChildren = []
     const routes = new Map()
     const disposers = []
-    const cfg = Config({ nativePet: 'on' })
+    const cfg = Config({ nativePet: 'auto' })
     hostApply(
       {
         effect(fn) { disposers.push(fn()) },
@@ -695,6 +702,149 @@ test('host.js 온디맨드 정책: Windows 데스크톱에서도 기동 시 다�
       assert.deepEqual(spawnedChildren.map((c) => c.bin), ['ELECTRON_PET_BIN'])
     } finally {
       for (const dispose of disposers) dispose?.()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('host.js Option 1 펫 정책: macOS nativeMacosTest false→true 전환 시 실패 초기화 + warm에서 ensure(pet) 호출, win32 off는 미호출', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsc-host-pet-opt1-'))
+  try {
+    const manifest = {
+      protocol: 1,
+      repo: 'noire113-dev/deepseek-chan-plugin-for-dsh-with-KR',
+      helper: { protocol: 1, version: '0.11.1', targets: {} },
+      pet: {
+        protocol: 1,
+        version: '0.11.2',
+        targets: {
+          'win32-x64': {
+            url: 'https://example.invalid/dsc-pet-native-win32-x64.tgz',
+            sha256: 'c'.repeat(64),
+            binary: 'dsc-pet-native.exe',
+          },
+          'darwin-universal': {
+            url: 'https://example.invalid/dsc-pet-native-darwin-universal.tgz',
+            sha256: 'e'.repeat(64),
+            binary: 'dsc-pet-native',
+          },
+        },
+      },
+    }
+    const callWarm = async (handler) => {
+      const req = Object.assign(new EventEmitter(), { method: 'POST', url: PET_PATH + '/warm', headers: {}, setEncoding() {} })
+      let code = 0
+      const pending = handler(req, {
+        headersSent: false,
+        writeHead(c) { code = c; this.headersSent = true },
+        end() {},
+      })
+      req.emit('data', '{}')
+      req.emit('end')
+      await pending
+      return code
+    }
+
+    // 1) win32-x64에서 nativePet='off'면 warm 시에도 ensure('pet')을 절대 부르지 않는다
+    {
+      let ensureCalls = 0
+      const winRt = createNativeRuntime({ platform: 'win32', arch: 'x64', baseDir: join(dir, 'win-off'), manifest })
+      winRt.ensure = async () => { ensureCalls++; return { ok: false, ready: false, reason: 'unconfigured', version: '0.11.2', protocol: 1 } }
+      const routes = new Map()
+      const disposers = []
+      hostApply(
+        {
+          effect(fn) { disposers.push(fn()) },
+          webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } },
+          connection: { requestRejection: () => undefined },
+        },
+        Config({ nativePet: 'off' }),
+        {
+          applyIcon: async () => ({}),
+          nativeRuntime: winRt,
+          petOptions: {
+            exe: 'C:/dsh/DeepSeek Harness.exe',
+            platform: 'win32',
+            prepare: async () => 'ELECTRON_PET_BIN',
+            spawnImpl: () => Object.assign(new EventEmitter(), { kill() {} }),
+          },
+        },
+      )
+      try {
+        assert.equal(await callWarm(routes.get(PET_PATH).handler), 200)
+        assert.equal(ensureCalls, 0)
+      } finally {
+        for (const d of disposers) d?.()
+      }
+    }
+
+    // 2) darwin-arm64에서 nativeMacosTest false→true 전환 시 pet 실패 기록 초기화 + warm에서 allowUnverifiedMacos=true로 ensure('pet') 호출
+    {
+      const hostPetPlatform = process.platform === 'win32' ? 'win32' : 'darwin'
+      const hostPetExe = hostPetPlatform === 'win32' ? 'C:/dsh/DeepSeek Harness.exe' : '/Applications/DSH.app/Contents/MacOS/DSH'
+      let ensureCalls = 0
+      let macosTest = false
+      let mode = 'auto'
+      const macRt = createNativeRuntime({
+        platform: 'darwin',
+        arch: 'arm64',
+        baseDir: join(dir, 'mac-pet'),
+        manifest,
+        macVerified: () => macosTest,
+      })
+      macRt.recordFailure('pet', '0.11.2', 'ready-timeout')
+      assert.equal(macRt.isFailed('pet', '0.11.2'), true)
+      macRt.ensure = async (_comp, opts) => {
+        ensureCalls++
+        assert.equal(opts?.allowUnverifiedMacos, true)
+        return { ok: false, ready: false, reason: 'unconfigured', version: '0.11.2', protocol: 1 }
+      }
+      const cfg = {
+        nativeMutter: { get: () => 'auto' },
+        nativePet: { get: () => mode },
+        nativeMacosTest: { get: () => macosTest },
+      }
+      const routes = new Map()
+      const disposers = []
+      const mountHost = () => hostApply(
+        {
+          effect(fn) { disposers.push(fn()) },
+          webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } },
+          connection: { requestRejection: () => undefined },
+        },
+        cfg,
+        {
+          applyIcon: async () => ({}),
+          nativeRuntime: macRt,
+          petOptions: {
+            exe: hostPetExe,
+            platform: hostPetPlatform,
+            prepare: async () => 'ELECTRON_PET_BIN',
+            spawnImpl: () => Object.assign(new EventEmitter(), { kill() {} }),
+          },
+        },
+      )
+      mountHost()
+      try {
+        // nativeMacosTest=false: warm 해도 ensure 0회
+        assert.equal(await callWarm(routes.get(PET_PATH).handler), 200)
+        assert.equal(ensureCalls, 0)
+        assert.equal(macRt.isFailed('pet', '0.11.2'), true)
+
+        // 이전 시작된 가짜 Electron 프로세스를 내린 뒤 새 적용 인스턴스에서 false → true 전환 검증
+        for (const d of disposers.splice(0)) d?.()
+        macosTest = false
+        mode = 'auto'
+        mountHost()
+        macosTest = true
+        mode = 'on'
+        assert.equal(await callWarm(routes.get(PET_PATH).handler), 200)
+        assert.equal(macRt.isFailed('pet', '0.11.2'), false)
+        assert.equal(ensureCalls, 1)
+      } finally {
+        for (const d of disposers) d?.()
+      }
     }
   } finally {
     await rm(dir, { recursive: true, force: true })

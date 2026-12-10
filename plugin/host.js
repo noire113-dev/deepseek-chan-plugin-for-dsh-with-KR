@@ -32,7 +32,7 @@ export const inject = ['webServer', 'connection']
  */
 /**
  * 설정 중 이 파일이 읽는 값 (volatile 참조일 수 있어 readLive로 읽음)
- * @typedef {{ tts?: unknown, appIcon?: unknown, avatarModelDir?: unknown, mutterKo?: unknown, mutterKoModel?: unknown, nativeMutter?: unknown, nativePet?: unknown, authCookieShort?: unknown, perfPetPrewarm?: unknown, perfPetIdleExitMinutes?: unknown, perfTextureQuality?: unknown, perfRenderScale?: unknown, perfFpsMode?: unknown, perfMutterIdleMinutes?: unknown }} HostConfig
+ * @typedef {{ tts?: unknown, appIcon?: unknown, avatarModelDir?: unknown, mutterKo?: unknown, mutterKoModel?: unknown, nativeMutter?: unknown, nativePet?: unknown, nativeMacosTest?: unknown, authCookieShort?: unknown, perfPetPrewarm?: unknown, perfPetIdleExitMinutes?: unknown, perfTextureQuality?: unknown, perfRenderScale?: unknown, perfFpsMode?: unknown, perfMutterIdleMinutes?: unknown }} HostConfig
  */
 
 // 말풍선 음성(TTS). 설정 화면이 쓰는 값은 모두 volatile이어야 한다(Settings는 volatile 필드만 쓴다).
@@ -136,10 +136,12 @@ export const Config = z.object({
   perfRenderScale: z.union(RENDER_SCALES.map(({ key }) => z.const(key))).default(PERF_DEFAULTS.perfRenderScale).volatile(),
   perfFpsMode: z.union(FPS_MODES.map(({ key }) => z.const(key))).default(PERF_DEFAULTS.perfFpsMode).volatile(),
   perfMutterIdleMinutes: z.number().min(0).max(60).default(PERF_DEFAULTS.perfMutterIdleMinutes).volatile(),
-  // 실험: 한국어 혼잣말 네이티브(Rust dsc-helper) 엔진 (M1: 기본 off = 기존 legacy, macOS 검증 전 강제 legacy, 실패 시 자동 폴백)
+  // 한국어 혼잣말 네이티브(Rust dsc-helper) 엔진 (기본 auto = Windows x64 Rust 네이티브·macOS 기존 엔진, 실패 시 자동 폴백)
   nativeMutter: z.union(NATIVE_MODES.map(({ key }) => z.const(key))).default(NATIVE_DEFAULTS.nativeMutter).volatile(),
-  // 실험: 바깥 펫 창 네이티브(Tauri v2 dsc-pet-native) 엔진 (M1: 기본 off = 기존 Electron, macOS 검증 전 강제 legacy, 실패 시 자동 폴백)
+  // 바깥 펫 창 네이티브(Tauri v2 dsc-pet-native) 엔진 (기본 auto = Windows x64 Tauri v2·macOS 기존 Electron, 실패 시 자동 폴백)
   nativePet: z.union(NATIVE_MODES.map(({ key }) => z.const(key))).default(NATIVE_DEFAULTS.nativePet).volatile(),
+  // macOS 실기 미검증 네이티브 테스트 옵트인 (기본 false = macOS 기존 엔진 유지, true로 전환 시 실패 기록 초기화 후 macOS universal 바이너리 테스트 허용)
+  nativeMacosTest: z.boolean().default(NATIVE_DEFAULTS.nativeMacosTest).volatile(),
 })
 export const ASSET_PATH = '/deepseek-harness-kr/assets'
 /** 호스트 쪽 진단 상태 조회 경로 (설정 화면이 시작 후 한 번 읽어 콘솔에 남김) */
@@ -188,6 +190,34 @@ export function createAssetHandler(root = assets, prefix = ASSET_PATH) {
       else if (!res.destroyed) res.destroy(/** @type {Error} */ (error))
     }
   }
+}
+
+/**
+ * 네이티브 사이드카 모드 정규화 ('auto' | 'on' | 'off', 기본 'auto')
+ * @param {unknown} value
+ * @returns {'auto' | 'on' | 'off'}
+ */
+export function normalizeNativeMode(value) {
+  return value === 'on' || value === 'off' ? value : 'auto'
+}
+
+/**
+ * 현재 플랫폼·아키텍처·설정 모드·macOS 테스트 플래그로 네이티브 Rust 엔진 활성 여부를 판정한다.
+ * - 'off': 항상 legacy 고정
+ * - win32-x64: 'auto'·'on' 모두 Rust 네이티브 활성
+ * - darwin (arm64/x64): nativeMacosTest === true일 때만 'auto'·'on' 활성 (기본 false → legacy)
+ * - 기타 플랫폼(win32-arm64·Linux 등): 항상 legacy
+ * @param {'auto' | 'on' | 'off'} mode
+ * @param {string} platform
+ * @param {string} arch
+ * @param {boolean} macosTest
+ * @returns {boolean}
+ */
+export function isNativeModeEffective(mode, platform, arch, macosTest) {
+  if (mode === 'off') return false
+  if (platform === 'win32' && arch === 'x64') return true
+  if (platform === 'darwin' && (arch === 'arm64' || arch === 'x64')) return macosTest === true
+  return false
 }
 
 /**
@@ -259,10 +289,30 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
   // 경로는 설정값(volatile)을 요청마다 읽고, 꺼져 있으면 404, 준비 중이면 503(화면 쪽은 영어로 중얼거림)
   const log = (/** @type {string} */ message) => console.info('[deepseek-harness-kr]', message)
   const runtime = injectedMutterRuntime ?? createMutterRuntime({ log })
-  // 네이티브 사이드카 런타임(M1/S8): macVerified=false로 macOS는 검증 전까지 강제 legacy, 기동 시점에는 절대 내려받지 않음
-  const nativeRuntime = injectedNativeRuntime ?? createNativeRuntime({ log, macVerified: false })
-  const readNativeMutterMode = () => (readLive(config?.nativeMutter) === 'on' ? 'on' : 'off')
-  const readNativePetMode = () => (readLive(config?.nativePet) === 'on' ? 'on' : 'off')
+  const readNativeMutterMode = () => normalizeNativeMode(readLive(config?.nativeMutter))
+  const readNativePetMode = () => normalizeNativeMode(readLive(config?.nativePet))
+  const readNativeMacosTest = () => readLive(config?.nativeMacosTest) === true
+  // 네이티브 사이드카 런타임(Option 1/S8): macOS는 nativeMacosTest===true일 때만 동적으로 허용, 기동 시점에는 절대 내려받지 않음
+  const nativeRuntime = injectedNativeRuntime ?? createNativeRuntime({ log, macVerified: readNativeMacosTest })
+  const runtimePlatform = nativeRuntime.platform ?? process.platform
+  const runtimeArch = nativeRuntime.arch ?? process.arch
+  let lastMacosTest = readNativeMacosTest()
+  /**
+   * nativeMacosTest가 false → true로 전환되는 순간 영구 실패 기록(failed-versions.json)을 비워
+   * macOS 테스터가 이전 실패 스탬프에 막히지 않고 깨끗하게 재시도할 수 있게 한다.
+   * @returns {boolean}
+   */
+  const syncNativeMacosTest = () => {
+    const current = readNativeMacosTest()
+    if (current && !lastMacosTest) {
+      try { nativeRuntime.clearFailures?.() } catch {}
+    }
+    lastMacosTest = current
+    return current
+  }
+  const nativeCallOpts = () => ({ allowUnverifiedMacos: syncNativeMacosTest() })
+  const isNativeMutterEnabled = () => isNativeModeEffective(readNativeMutterMode(), runtimePlatform, runtimeArch, syncNativeMacosTest())
+  const isNativePetEnabled = () => isNativeModeEffective(readNativePetMode(), runtimePlatform, runtimeArch, syncNativeMacosTest())
   /** 현재 활성 펫 매니저의 런타임 진단 정보 조회 (pet effect 수명과 연동) */
   let petRuntimeInfo = () => ({
     mode: readNativePetMode(),
@@ -277,8 +327,8 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
     return typeof model === 'string' ? model.trim().replace(/^"|"$/g, '') : ''
   }
   const resolveNativeHelper = () => {
-    if (readNativeMutterMode() !== 'on') return null
-    const info = nativeRuntime.check('helper')
+    if (!isNativeMutterEnabled()) return null
+    const info = nativeRuntime.check('helper', nativeCallOpts())
     if (!info.ok || !info.ready) return null
     return { executable: info.executable, version: info.version, protocol: info.protocol }
   }
@@ -306,20 +356,22 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
       enabled: readLive(config?.mutterKo) === true,
       custom: readCustomModel(),
       nativeMode: readNativeMutterMode(),
+      nativeEnabled: isNativeMutterEnabled(),
     })
     const read = () => ({ enabled: settings().enabled, modelPath: activeModel })
     let last = ''
-    let lastNativeMode = readNativeMutterMode()
+    let lastNativeEnabled = isNativeMutterEnabled()
     /**
-     * 네이티브 dsc-helper가 opt-in('on')이고 아직 미설치 상태면 백그라운드에서 온디맨드 내려받기 시작(S8).
+     * 네이티브 dsc-helper가 활성 상태이고 아직 미설치면 백그라운드에서 온디맨드 내려받기 시작(S8).
      * 내려받는 동안은 기존 legacy 엔진을 그대로 쓰고, 완료되면 다음 warm으로 안전 전환한다.
      */
     const ensureNativeHelperBackground = (/** @type {string} */ key) => {
-      if (readNativeMutterMode() !== 'on') return
-      const check = nativeRuntime.check('helper')
+      if (!isNativeMutterEnabled()) return
+      const opts = nativeCallOpts()
+      const check = nativeRuntime.check('helper', opts)
       if (!check.ok || check.ready) return
-      void nativeRuntime.ensure('helper').then((result) => {
-        if (!result.ok || last !== key || readNativeMutterMode() !== 'on' || !activeModel) return
+      void nativeRuntime.ensure('helper', opts).then((result) => {
+        if (!result.ok || last !== key || !isNativeMutterEnabled() || !activeModel) return
         void mutter.warm(activeModel)
       }, (error) => {
         log('네이티브 dsc-helper 준비 실패(legacy 유지): ' + (error?.message ?? error))
@@ -329,9 +381,9 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
     const warmUp = () => {
       const key = last
       if (!key) return
-      const { custom, nativeMode } = settings()
-      if (nativeMode === 'on') {
-        const helperCheck = nativeRuntime.check('helper')
+      const { custom, nativeEnabled } = settings()
+      if (nativeEnabled) {
+        const helperCheck = nativeRuntime.check('helper', nativeCallOpts())
         if (helperCheck.ok && helperCheck.ready && custom) {
           activeModel = custom
           void mutter.warm(custom)
@@ -351,10 +403,10 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
     let starting = true
     const sync = () => {
       mutter.setIdleMs(readMutterIdleMs())
-      const { enabled, custom, nativeMode } = settings()
+      const { enabled, custom, nativeEnabled } = settings()
       const key = enabled ? 'on:' + custom : ''
-      const nativeChanged = nativeMode !== lastNativeMode
-      lastNativeMode = nativeMode
+      const nativeChanged = nativeEnabled !== lastNativeEnabled
+      lastNativeEnabled = nativeEnabled
       if (key !== last) {
         last = key
         activeModel = ''
@@ -363,8 +415,8 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
         return
       }
       if (!starting && key && nativeChanged) {
-        if (nativeMode === 'on') {
-          const check = nativeRuntime.check('helper')
+        if (nativeEnabled) {
+          const check = nativeRuntime.check('helper', nativeCallOpts())
           if (check.ok && check.ready && activeModel) void mutter.warm(activeModel)
           else if (check.ok && !check.ready) ensureNativeHelperBackground(key)
         } else if (mutter.engine() === 'native') {
@@ -384,27 +436,38 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
     kind: 'exact',
     path: STATUS_PATH,
     handler: createStatusHandler(() => {
-      const nativeStatus = nativeRuntime.status()
+      const macosTest = syncNativeMacosTest()
+      const nativeStatus = nativeRuntime.status({ allowUnverifiedMacos: macosTest })
       const petRt = petRuntimeInfo()
       return {
+        platform: runtimePlatform,
+        arch: runtimeArch,
+        nativeMacosTest: macosTest,
         appIcon: appIconProblem,
         mutterKo: {
           ...runtime.status(),
           model: mutter.status(),
           native: {
             mode: readNativeMutterMode(),
+            effective: isNativeMutterEnabled(),
             engine: mutter.engine(),
+            nativeMacosTest: macosTest,
             ...nativeStatus.helper,
           },
         },
         petNative: {
           ...nativeStatus.pet,
           mode: petRt.mode,
+          effective: isNativePetEnabled(),
           engine: petRt.engine,
           petState: petRt.state,
           lastFallbackReason: petRt.lastFallbackReason,
+          nativeMacosTest: macosTest,
         },
-        native: nativeStatus,
+        native: {
+          ...nativeStatus,
+          nativeMacosTest: macosTest,
+        },
       }
     }, rejection),
   }), 'deepseek-harness-kr: status')
@@ -419,18 +482,19 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
       fpsMode: readLive(config?.perfFpsMode),
     })
     /**
-     * 온디맨드 네이티브 펫 준비(S8/M1): 펫을 실제로 열거나 워밍할 때만 호출된다(DSH 기동 시 절대 호출 안 됨).
+     * 온디맨드 네이티브 펫 준비(S8/Option 1): 펫을 실제로 열거나 워밍할 때만 호출된다(DSH 기동 시 절대 호출 안 됨).
      * 이미 설치돼 있으면 실행 파일 정보를 반환하고, 미설치면 백그라운드 다운로드만 시작한 뒤 이번 세션은 Electron으로 즉시 실행한다.
-     * macOS(macVerified=false)·미지원 플랫폼·실패 버전은 다운로드 없이 즉시 null(Electron 폴백)을 반환한다.
+     * macOS(nativeMacosTest=false)·미지원 플랫폼·실패 버전은 다운로드 없이 즉시 null(Electron 폴백)을 반환한다.
      */
     const prepareNativePet = () => {
-      if (readNativePetMode() !== 'on') return null
-      const info = nativeRuntime.check('pet')
+      if (!isNativePetEnabled()) return null
+      const opts = nativeCallOpts()
+      const info = nativeRuntime.check('pet', opts)
       if (info.ok && info.ready) {
         return { executable: info.executable, version: info.version, protocol: info.protocol }
       }
       if (info.ok && !info.ready) {
-        void nativeRuntime.ensure('pet').catch((error) => {
+        void nativeRuntime.ensure('pet', opts).catch((error) => {
           log('네이티브 dsc-pet-native 준비 실패(Electron 유지): ' + (error?.message ?? error))
         })
       }
@@ -442,7 +506,7 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
       perf: readPetPerf,
       idleExitMs: readPetIdleMs,
       nativeMode: readNativePetMode,
-      nativeReady: () => nativeRuntime.check('pet').ready,
+      nativeReady: () => isNativePetEnabled() && nativeRuntime.check('pet', nativeCallOpts()).ready,
       nativePrepare: prepareNativePet,
       onNativeFailure: (version, reason) => {
         try { nativeRuntime.recordFailure('pet', version, reason) } catch {}
@@ -453,6 +517,7 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
     const unregister = ctx.webServer.register({ kind: 'prefix', path: PET_PATH, handler: createPetHandler(pet, rejection) })
     let lastIdle = readPetIdleMs()
     const timer = setInterval(() => {
+      syncNativeMacosTest()
       const next = readPetIdleMs()
       if (next !== lastIdle) { lastIdle = next; pet.refreshIdleExit() }
     }, 4000)

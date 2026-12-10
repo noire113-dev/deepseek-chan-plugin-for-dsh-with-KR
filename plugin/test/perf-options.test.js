@@ -14,7 +14,7 @@ import { createLogger } from '../../character/log.ts'
 import { createPetManager } from '../pet-host.js'
 import { createMutterWorker } from '../mutter-worker.js'
 import { Config, readLive } from '../host.js'
-import { PERF_DEFAULTS, PERF_ECO_PRESET } from '../../shared/settings.js'
+import { PERF_DEFAULTS, PERF_ECO_PRESET, NATIVE_MODES, NATIVE_DEFAULTS } from '../../shared/settings.js'
 
 const require = createRequire(import.meta.url)
 const { normalizePerf, perfBootKey, perfBoot } = require('../../pet/perf.cjs')
@@ -39,6 +39,16 @@ test('성능·절약 기본값은 0.10.2 호환이며, 절약 프리셋은 모�
   const parsedEco = Config(PERF_ECO_PRESET)
   for (const [key, value] of Object.entries(PERF_ECO_PRESET)) {
     assert.equal(readLive(parsedEco[key]), value, `Config 절약값 ${key}`)
+  }
+
+  // Option 1 네이티브 설정 기본값은 auto/false이며, 성능·절약 프리셋과는 분리된다
+  assert.deepEqual(NATIVE_MODES.map((m) => m.key), ['auto', 'on', 'off'])
+  assert.deepEqual(NATIVE_DEFAULTS, { nativeMutter: 'auto', nativePet: 'auto', nativeMacosTest: false })
+  for (const key of Object.keys(NATIVE_DEFAULTS)) {
+    assert.equal(key in PERF_DEFAULTS, false, `PERF_DEFAULTS에 ${key}가 섞이면 안 된다`)
+    assert.equal(key in PERF_ECO_PRESET, false, `PERF_ECO_PRESET에 ${key}가 섞이면 안 된다`)
+    assert.equal(typeof parsed[key]?.get, 'function', `Config.${key}는 volatile이어야 한다`)
+    assert.equal(readLive(parsed[key]), NATIVE_DEFAULTS[key], `Config 기본값 ${key}`)
   }
 })
 

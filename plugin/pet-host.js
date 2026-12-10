@@ -287,7 +287,7 @@ const defaultBase = (platform = process.platform) => platform === 'darwin'
  * @param {() => Record<string, unknown>} [options.perf] 호스트 성능·절약 설정 읽기 ({ textureQuality, renderScale, fpsMode })
  * @param {() => number} [options.idleExitMs] 숨김 상태 유휴 자동 종료 시간(ms, 0 이하이면 종료 안 함)
  * @param {number} [options.quitGraceMs] quit 메시지 후 강제 종료 유예 시간(ms)
- * @param {() => 'off' | 'on' | string} [options.nativeMode] 네이티브(Tauri v2) 펫 opt-in 설정 읽기 (기본 'off')
+ * @param {() => 'auto' | 'off' | 'on' | string} [options.nativeMode] 네이티브(Tauri v2) 펫 모드 읽기 (기본 'off', host.js에서는 'auto' | 'on' | 'off' 전달)
  * @param {(() => boolean) | null} [options.nativeReady] 부작용 없이 네이티브 바이너리 준비 완료 여부만 확인 (exe가 없을 때 supported 판정용)
  * @param {(() => ({ executable: string, version: string, protocol?: number } | null | Promise<{ executable: string, version: string, protocol?: number } | null>)) | null} [options.nativePrepare] 준비된 dsc-pet-native 조회·온디맨드 백그라운드 준비 트리거
  * @param {(version: string, reason: string) => void} [options.onNativeFailure] 네이티브 기동·핸드셰이크·크래시 실패 영구 기록 콜백
@@ -316,7 +316,11 @@ export function createPetManager({
   heartbeatTimeoutMs = 0,
 } = {}) {
   const legacySupported = supportedOn(platform, exe)
-  const hasReadyNative = () => nativeMode() === 'on' && typeof nativeReady === 'function' && nativeReady() === true
+  const isNativeModeRequested = () => {
+    const mode = nativeMode()
+    return mode === 'on' || mode === 'auto'
+  }
+  const hasReadyNative = () => isNativeModeRequested() && typeof nativeReady === 'function' && nativeReady() === true
   const isSupported = () => legacySupported || hasReadyNative()
   // seq: 마지막으로 연 회차 (새로 불러온 화면이 이어받음), disposed: 플러그인이 내려감 (시작 도중이면 펫을 띄우지 않음)
   let child = /** @type {PetChild | null} */ (null), server = /** @type {import('node:net').Server | null} */ (null), socket = /** @type {import('node:net').Socket | null} */ (null), starting = /** @type {Promise<void> | null} */ (null), state = 'none', seq = /** @type {number | undefined} */ (undefined), disposed = false, endpoint = /** @type {Awaited<ReturnType<typeof createEndpoint>> | null} */ (null)
@@ -466,7 +470,7 @@ export function createPetManager({
   const start = ({ forceLegacy = false } = {}) => starting ??= (async () => {
     /** @type {{ executable: string, version: string, protocol: number } | null} */
     let nativeTarget = null
-    if (!forceLegacy && nativeMode() === 'on' && typeof nativePrepare === 'function') {
+    if (!forceLegacy && isNativeModeRequested() && typeof nativePrepare === 'function') {
       try {
         const candidate = await nativePrepare()
         if (candidate && typeof candidate.executable === 'string' && candidate.executable && typeof candidate.version === 'string' && candidate.version) {
@@ -699,8 +703,11 @@ export function createPetManager({
     },
     /** /deepseek-harness-kr/status 진단 노출용 런타임 정보 */
     runtimeInfo() {
+      const rawMode = nativeMode()
+      /** @type {'auto' | 'on' | 'off'} */
+      const mode = rawMode === 'on' || rawMode === 'auto' ? rawMode : 'off'
       return {
-        mode: nativeMode() === 'on' ? 'on' : 'off',
+        mode,
         engine: activeEngine,
         version: activeNative?.version ?? null,
         state,
