@@ -23,6 +23,16 @@ MIT License.
 - node-llama-cpp와 의존 패키지(`plugin/mutter-runtime.json` 목록) — Copyright (c) Gilad S. — MIT License. 함께 받는 llama.cpp 실행 파일은 Copyright (c) Georgi Gerganov — MIT License.
 - Kanana 1.5 2.1B Instruct (kakaocorp/kanana-1.5-2.1b-instruct-2505)의 Q4_K_M GGUF 변환본 — Copyright (c) Kakao Corp. — Apache License 2.0.
 
+## 선택형 Rust 네이티브 사이드카 (옵트인, 기능 활성화 시 온디맨드 내려받기)
+소스 코드는 `native/dsc-helper/`와 `native/dsc-pet/`에 있으며, 미리 빌드된 바이너리는 사용자가 옵트인(`nativeMutter` · `nativePet`)을 켜고 기능을 처음 사용할 때 `plugin/native-runtime.json`에 고정된 불변 릴리즈에서 SHA-256 검증 후 내려받습니다.
+- llama.cpp — Copyright (c) The ggml authors / Georgi Gerganov — MIT License.
+- llama-cpp-2 (`native/dsc-helper`) — Copyright (c) llama-cpp-rs contributors — MIT License / Apache License 2.0.
+- Tauri v2 · tao · wry (`native/dsc-pet`) — Copyright (c) Tauri Programme within The Commons Conservancy — MIT License / Apache License 2.0.
+- tokio — Copyright (c) Tokio Contributors — MIT License.
+- windows-rs (`windows`, `windows-core`) — Copyright (c) Microsoft Corporation — MIT License / Apache License 2.0.
+- webview2-com (`wravery/webview2-rs`) — MIT License.
+- objc2 (`objc2`, `objc2-app-kit`, `objc2-foundation`) — Copyright (c) Mads Marquart & objc2 contributors — MIT License.
+
 ## Live2D 모델 (DeepSeek짱)
 `assets/model/` — 오픈소스로 공개된 모델입니다.
 

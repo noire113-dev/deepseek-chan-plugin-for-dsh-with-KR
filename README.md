@@ -30,6 +30,7 @@ https://github.com/user-attachments/assets/7e7a96cc-efc8-416d-89a0-f574fdcda690
 - 파스텔 테마는 Harness의 밝은 모드·다크 모드 설정을 따릅니다. 좁은 화면에서 겹쳐 뜨는 왼쪽 드로어와 오른쪽 전체화면 패널에는 불투명 배경을 씁니다
 - 한국어 언어팩은 UI 번역 73개 네임스페이스를 포함합니다. 한국어·영어 화면을 지원합니다
 - 말풍선 음성(TTS)은 필요할 때 켤 수 있습니다 — [말풍선 음성](#말풍선-음성-tts-옵트인)
+- 성능·절약 프리셋(텍스처 다운스케일·해상도 상한·FPS 제한·유휴 언로드)과 선택형 Rust 네이티브 엔진(`dsc-helper`, `dsc-pet-native`, 기본 꺼짐)을 지원합니다 — [성능 및 절약 · 네이티브 엔진](#성능-및-절약--네이티브-엔진-옵트인)
 - 설정 창에서 기능을 켜고 끄거나 단축키를 지정하고 업데이트할 수 있습니다 — [플러그인 설정](#플러그인-설정)
 
 ## 플러그인으로 설치
@@ -114,6 +115,9 @@ DSH Desktop 앱과 브라우저 Web UI에서 사용할 수 있습니다. 텍스�
 | 3⁠D 모⁠델 (실⁠험) | 모델 폴더, 외곽선 법선, 눈썹 움직임 세기·부드러움, 앰비언트 오클루전과 세기. 폴더를 비우면 기본 Live2D 캐릭터 (기본값 비어 있음) — [3D 모델](#3d-모델-beta) 참고 |
 | 대⁠사 ex | 켜면 `assets/dsc-lines-ex.json`에 적은 상황의 대사로 기본 대사를 바꿈 (기본값 꺼짐) — [대사 ex](#대사-ex-실험적) 참고 |
 | 한⁠국⁠어 혼⁠잣⁠말 (⁠로⁠컬 L⁠L⁠M⁠) | 작업 중 영어 추론 혼잣말을 이 PC의 CPU에서 도는 작은 모델로 한국어로 바꿈 (기본값 꺼짐) — [한국어 혼잣말](#한국어-혼잣말-로컬-llm) 참고 |
+| 한⁠국⁠어 혼⁠잣⁠말 실⁠행 엔⁠진 (⁠실⁠험⁠) | `dsc-helper` Rust CPU-only 네이티브 엔진 사용 여부 (기본값 꺼짐 = `node-llama-cpp`, 실패·미검증 플랫폼은 자동 폴백) — [네이티브 엔진](#성능-및-절약--네이티브-엔진-옵트인) 참고 |
+| 성⁠능 및 절⁠약 | 원클릭 절약 권장값 프리셋, 펫 미리 띄우기, 숨김 펫 자동 종료, Live2D 텍스처 품질, 렌더 해상도 상한, FPS 제한, 혼잣말 유휴 자동 언로드 (기본값은 0.10.2 호환) — [성능 및 절약](#성능-및-절약--네이티브-엔진-옵트인) 참고 |
+| 바⁠깥 펫 창 네⁠이⁠티⁠브 엔⁠진 (⁠실⁠험⁠) | `dsc-pet-native` Tauri v2 네이티브 펫 창 사용 여부 (기본값 꺼짐 = Electron, 실패·미검증 플랫폼은 자동 폴백) — [네이티브 엔진](#성능-및-절약--네이티브-엔진-옵트인) 참고 |
 | 인⁠증 쿠⁠키 3⁠일⁠만 유⁠지 | DSH가 켤 때마다 만드는 인증 쿠키를 3일만 유지해 쌓여서 생기는 시작 오류를 막음 (기본값 켜짐) — [인증 쿠키 3일만 유지](#인증-쿠키-3일만-유지) 참고 |
 
 캐릭터·테마·한국어는 기본으로 켜져 있습니다. 설정을 바꾸면 즉시 적용되고 현재 프로필에 저장됩니다. 한국어 표시 언어는 **설정 → 일반 설정 → 언어**(Settings → General → Language)에서 선택합니다.
@@ -205,6 +209,29 @@ VRM에서도 위 항목을 적으면 기본값을 덮어씁니다(예: `gaze`, `
 - 한 줄 바꾸는 데 1초 안팎이 걸립니다(Core Ultra 7 270K 기준 0.6~0.9초). 준비 중이거나 4초 안에 답이 없으면 영어로 중얼거리고, 처음부터 한국어인 추론 줄은 모델을 거치지 않습니다.
 - 작은 모델이라 가끔 반말이 섞이거나 호칭이 붙는 등 말투가 어색할 수 있습니다.
 
+## 성능 및 절약 · 네이티브 엔진 (옵트인)
+
+`0.11.0`~`1.0.0`에서 RAM·VRAM·CPU 사용량을 줄이는 절약 설정과 선택형 Rust 네이티브 사이드카 엔진이 추가되었습니다. **모든 절약·네이티브 옵션은 기존 `0.10.2` 호환 기본값(네이티브 엔진 기본 `꺼짐`)을 유지합니다.**
+
+### 성능 및 절약 설정 (`0.11.0`)
+
+설정의 **성능 및 절약** 구역에서 원클릭 **절약 권장값 적용** / **기본값 복원** 버튼이나 항목별 설정으로 조절할 수 있습니다.
+
+- **바깥 펫 창 백그라운드 미리 띄우기**: 끄면 펫 창을 실제로 열 때만 프로세스를 띄워(온디맨드) 안 쓸 때 펫 RAM·VRAM을 0으로 유지합니다.
+- **펫 창 숨김 후 자동 종료 (분)**: 숨김 상태가 설정 시간(0 = 끄기)만큼 이어지면 `quit` 후 프로세스를 종료해 메모리를 회수합니다.
+- **Live2D 텍스처 품질**: `원본 (4K · 기본)` / `균형 (최대 2K · VRAM 약 60% 절약)` / `절약 (절반 크기 · VRAM 약 75% 절약)`. 축소 캔버스를 유지하므로 CPU RAM 약 85MB와 맞교환합니다.
+- **렌더 해상도 상한**: `선명 (기본 · 1.5×)` / `균형 (최대 1024px)` / `절약 (최대 720px)`.
+- **프레임 제한 (FPS)**: `제한 없음 (기본)` / `적응형 (대기 30fps · 동작 60fps)` / `절약 (30fps 고정)`.
+- **한국어 혼잣말 유휴 자동 언로드 (분)**: 일정 시간 요청이 없으면 LLM 워커 프로세스를 종료해 약 2GB RAM을 반환하고, 다음 요청 시 자동으로 다시 불러옵니다.
+
+### 선택형 Rust 네이티브 엔진 (기본 꺼짐)
+
+- **한국어 혼잣말 네이티브 Rust 엔진 (`dsc-helper`, `0.11.1`, 기본 `꺼짐`)**: CPU-only `llama-cpp-2`(`GGML_NATIVE=OFF`) 단독 바이너리로 `node-llama-cpp`(~90MB) 없이 혼잣말을 처리합니다. 기능을 실제로 사용할 때만 백그라운드에서 `.tgz`를 받아 SHA-256 무결성 검증·`hello` 프로토콜 확인 후 전환하며, 명령어 오류(`STATUS_ILLEGAL_INSTRUCTION`)나 크래시 시 해당 버전을 `failed-versions.json`에 영구 기록하고 즉시 기존 `node-llama-cpp`로 폴백합니다.
+- **바깥 펫 창 네이티브 엔진 (`dsc-pet-native` Tauri v2, `0.11.2`, 기본 `꺼짐`)**: Electron 복제 런타임 대신 경량 Tauri v2 바이너리로 바깥 펫 창을 띄웁니다. 처음 열거나 워밍할 때만 온디맨드로 내려받으며(DSH 기동 시 다운로드 없음), 기동·핸드셰이크·실행 오류 시 같은 `seq`로 기존 Electron 펫 창에 자동 폴백합니다.
+- 바이너리 저장 위치: Windows `%LOCALAPPDATA%\deepseek-harness-kr\native`, macOS `~/Library/Application Support/deepseek-harness-kr/native`, 기타 `~/.cache/deepseek-harness-kr/native`.
+
+> **macOS 실기 검증 요청**: `.github/workflows/build-native.yml`에서 macOS universal(`arm64` + `x86_64`) 바이너리를 빌드·`codesign` 검증·Rosetta `x86_64` 스모크 테스트까지 수행하지만, 실기 macOS 하드웨어에서의 투명 창·클릭스루·혼합 DPI·장시간 안정성 검증이 끝나기 전까지 macOS는 코드 수준에서 **강제 legacy(`macos-unverified`)** 로 유지됩니다. 실기 macOS에서 테스트해 주실 분은 [GitHub Issues](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/issues) 또는 PR로 결과를 제보해 주세요. 참고로 **`win-arm64`** 및 Linux 환경은 네이티브 사이드카 미지원으로 legacy 경로를 유지합니다.
+
 ## 인증 쿠키 3일만 유지
 
 DSH는 켤 때마다 포트가 바뀌고, 그때마다 `127.0.0.1`용 인증 쿠키(`dsh-auth-…`)를 새 이름으로 하나씩 만들어 30일 동안 남깁니다. 쿠키는 포트를 구분하지 않아 모든 요청에 함께 실리므로, 70개쯤 쌓이면 요청 헤더 한도(16KB)를 넘어 DSH가 **"desktop welcome: Web authentication failed"** 오류로 시작하지 못합니다.
@@ -233,10 +260,11 @@ DSH는 켤 때마다 포트가 바뀌고, 그때마다 `127.0.0.1`용 인증 쿠
 | `character/` | 인앱 캐릭터 TypeScript 소스(고유 행동은 `character/behaviors/`). 빌드하면 `assets/dsc.js`와 `lib/client.js`가 만들어집니다 |
 | `assets/` | 빌드된 캐릭터 코드(`dsc.js`)·3D 렌더러 번들(`vendor/rig-three.js`), 대사(`dsc-lines.json`·`dsc-lines-ex.json`)와 Live2D 모델·테마·배경 |
 | `docs/` | 대사 추가 가이드(`dialogue-guide.md`)·대사 ex 변환 가이드(`ex-lines-guide.md`)·소개 이미지 |
-| `tools/` | 대사 파일 검사기(`check-lines.mjs`)·대사 ex 변환기(`convert-part-lines.mjs`)·한국어 혼잣말 엔진 목록 생성기(`mutter-runtime-manifest.mjs`)와 샘플 화면(`mutter-ko-demo/`) |
+| `tools/` | 대사 파일 검사기(`check-lines.mjs`)·대사 ex 변환기(`convert-part-lines.mjs`)·한국어 혼잣말 엔진 목록 생성기(`mutter-runtime-manifest.mjs`)·네이티브 매니페스트 갱신기(`update-native-manifest.mjs`)와 샘플 화면(`mutter-ko-demo/`) |
 | `lib/` | 빌드된 플러그인 클라이언트(`client.js`) |
 | `pet/` | 바깥 펫 창(Electron) 코드 |
-| `shared/` | 캐릭터·설정 화면·펫 메뉴가 함께 쓰는 소품·체형 정의 |
+| `native/` | 선택형 Rust 네이티브 사이드카 소스(`dsc-helper` CPU-only LLM 워커, `dsc-pet` Tauri v2 바깥 펫) |
+| `shared/` | 캐릭터·설정 화면·펫 메뉴가 함께 쓰는 소품·체형·성능·네이티브 모드 정의 |
 | `plugins/dsh-tts/` | 말풍선 음성(TTS) 원본 코드. 0.1.6부터 kr 플러그인에 포함되어 설정 창에서 켭니다 |
 | `infographic/` | 소개 영상 최종본과 제작 파일 |
 
@@ -296,6 +324,7 @@ node tools/check-lines.mjs
 
 - [@noire113-dev](https://github.com/noire113-dev) — 기획, 테스트, 배경 그림
 - [Claude](https://claude.ai) (Anthropic, Claude Code) — 한국어화·인앱 캐릭터 코드, 패치·빌드 도구, 소개 영상 제작, PR 검증·릴리즈
+- [Gemini](https://deepmind.google/models/gemini/) (Google DeepMind, Gemini 4 Neon · Antigravity) — 성능·절약 설정 리팩토링, 네이티브 Rust 사이드카(`dsc-helper` · `dsc-pet-native`) 구현, CI·릴리즈
 - [Codex](https://openai.com/codex) (OpenAI) — 이슈·PR 작업 계획, 코드 검수, 문서 정리
 - [DeepSeek](https://www.deepseek.com) (DeepSeek V4.1 Flash 1017) — 버그 수정, PR 통합·기능 구현, 자동 테스트
 - Gemma 4 26B A4B heretic — 대사 ex 작성
