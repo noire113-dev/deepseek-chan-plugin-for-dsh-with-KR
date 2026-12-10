@@ -132,7 +132,7 @@ test('defaultNativeBase: 플랫폼별 저장 경로 규칙', () => {
   assert.match(defaultNativeBase('linux', {}), /\.cache[\\/]deepseek-harness-kr[\\/]native$/)
 })
 
-test('기본 native-runtime.json(빈 플레이스홀더)은 미설정 폴백으로 처리되고 생성 시 부작용이 없다', async () => {
+test('빈 플레이스홀더 매니페스트는 미설정 폴백(unconfigured)으로 처리되고 생성 시 부작용이 없다', async () => {
   const baseDir = await mkdtemp(join(tmpdir(), 'dsc-native-placeholder-'))
   const childBase = join(baseDir, 'not-created-yet')
   try {
@@ -141,6 +141,7 @@ test('기본 native-runtime.json(빈 플레이스홀더)은 미설정 폴백으�
       platform: 'win32',
       arch: 'x64',
       baseDir: childBase,
+      manifest: buildManifest(),
       fetchImpl: async () => { fetched++; return new Response('unexpected', { status: 500 }) },
     })
     // 생성 직후 디렉터리 생성이나 네트워크 호출이 전혀 없어야 한다
@@ -165,6 +166,55 @@ test('기본 native-runtime.json(빈 플레이스홀더)은 미설정 폴백으�
       { ok: petRes.ok, reason: petRes.ok ? null : petRes.reason },
       { ok: false, reason: 'unconfigured' },
     )
+    assert.equal(fetched, 0)
+  } finally {
+    await rm(baseDir, { recursive: true, force: true })
+  }
+})
+
+test('기본 native-runtime.json은 릴리즈 SHA-256이 채워져 있고 생성 시 무부작용 + macOS 강제 레거시를 유지한다', async () => {
+  const baseDir = await mkdtemp(join(tmpdir(), 'dsc-native-default-'))
+  const childBase = join(baseDir, 'not-created-yet')
+  try {
+    const raw = JSON.parse(await readFile(defaultManifestPath, 'utf8'))
+    assert.equal(raw.protocol, 1)
+    for (const component of ['helper', 'pet']) {
+      for (const targetKey of ['win32-x64', 'darwin-universal']) {
+        const entry = raw[component].targets[targetKey]
+        assert.match(entry.url, /^https:\/\/github\.com\/noire113-dev\/deepseek-chan-plugin-for-dsh-with-KR\/releases\/download\/native-v/)
+        assert.match(entry.sha256, /^[0-9a-f]{64}$/)
+        assert.ok(entry.binary.length > 0)
+      }
+    }
+
+    let fetched = 0
+    const winRuntime = createNativeRuntime({
+      platform: 'win32',
+      arch: 'x64',
+      baseDir: childBase,
+      fetchImpl: async () => { fetched++; return new Response('unexpected', { status: 500 }) },
+    })
+    await assert.rejects(stat(childBase))
+    assert.equal(fetched, 0)
+    const winStatus = winRuntime.status()
+    assert.equal(winStatus.helper.phase, 'idle')
+    assert.equal(winStatus.helper.ready, false)
+    assert.equal(winStatus.helper.reason, null)
+    assert.equal(winStatus.pet.phase, 'idle')
+    assert.equal(winStatus.pet.ready, false)
+    assert.equal(winStatus.pet.reason, null)
+
+    const macRuntime = createNativeRuntime({
+      platform: 'darwin',
+      arch: 'arm64',
+      baseDir: childBase,
+      fetchImpl: async () => { fetched++; return new Response('unexpected', { status: 500 }) },
+    })
+    assert.equal(macRuntime.status().helper.reason, 'macos-unverified')
+    assert.equal(macRuntime.status().pet.reason, 'macos-unverified')
+    const macRes = await macRuntime.ensure('helper')
+    assert.equal(macRes.ok, false)
+    if (!macRes.ok) assert.equal(macRes.reason, 'macos-unverified')
     assert.equal(fetched, 0)
   } finally {
     await rm(baseDir, { recursive: true, force: true })
@@ -513,6 +563,7 @@ test('tools/update-native-manifest.mjs CLI 라운드트립: 결정적 갱신 + n
     const manifestPath = join(workDir, 'native-runtime.json')
     const sumsPath = join(workDir, 'SHA256SUMS.txt')
     await copyFile(defaultManifestPath, manifestPath)
+    const beforeManifest = JSON.parse(await readFile(manifestPath, 'utf8'))
     await writeFile(sumsPath, sumsText, 'utf8')
 
     // 1) helper 갱신 (기본 GitHub Release 불변 URL 확인)
@@ -540,8 +591,8 @@ test('tools/update-native-manifest.mjs CLI 라운드트립: 결정적 갱신 + n
       'https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/releases/download/native-v0.11.1/dsc-helper-darwin-universal.tgz',
     )
     assert.equal(afterHelper.helper.targets['darwin-universal'].sha256, sha256Hex(helperMacTgz))
-    // pet은 아직 건드리지 않았으므로 빈 상태 유지
-    assert.equal(afterHelper.pet.targets['win32-x64'].sha256, '')
+    // pet은 아직 건드리지 않았으므로 기존 상태 그대로 유지
+    assert.deepEqual(afterHelper.pet, beforeManifest.pet)
 
     // 2) 같은 입력으로 재실행 시 바이트 단위 결정성 보장
     execFileSync(process.execPath, [

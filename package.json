@@ -1,11 +1,12 @@
 {
   "name": "deepseek-harness-kr",
-  "version": "0.11.2",
+  "version": "1.0.0",
   "description": "DeepSeek쟝 Plugin for DSH with KR — 한국어 화면과 파스텔 테마, Live2D 캐릭터를 더하는 DSH 플러그인",
   "type": "module",
   "license": "MIT",
   "contributors": [
     { "name": "Claude", "url": "https://claude.ai" },
+    { "name": "Gemini 4 Neon (Antigravity)", "url": "https://deepmind.google/models/gemini/" },
     { "name": "DeepSeek", "url": "https://www.deepseek.com" },
     { "name": "TraceofLight", "url": "https://github.com/TraceofLight" },
     { "name": "Gemma 4 26B A4B heretic" }
