@@ -1,0 +1,30 @@
+[workspace]
+
+[package]
+name = "dsc-helper"
+version = "0.11.1"
+edition = "2021"
+description = "Standalone CPU-only local LLM mutter worker sidecar for DeepSeek-chan DSH plugin"
+license = "MIT"
+
+[[bin]]
+name = "dsc-helper"
+path = "src/main.rs"
+
+[dependencies]
+# Pin exact version to keep llama.cpp FFI/CMake behavior deterministic (S12).
+# Disable default features (`openmp`, `common`, `android-shared-stdcxx`) so the
+# release binary has no external OpenMP DLL/dylib runtime dependency and uses
+# ggml's built-in CPU threadpool.
+llama-cpp-2 = { version = "=0.1.161", default-features = false }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

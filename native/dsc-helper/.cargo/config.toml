@@ -1,0 +1,5 @@
+# Default CPU-only portable build flags when invoking cargo inside native/dsc-helper/.
+# CI and root-level --manifest-path builds also pass GGML_NATIVE=OFF and GGML_METAL=OFF.
+[env]
+GGML_NATIVE = { value = "OFF", force = false }
+GGML_METAL = { value = "OFF", force = false }

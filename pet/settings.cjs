@@ -23,6 +23,8 @@ var settings_exports = {};
 __export(settings_exports, {
   BODY_TYPES: () => BODY_TYPES,
   FPS_MODES: () => FPS_MODES,
+  NATIVE_DEFAULTS: () => NATIVE_DEFAULTS,
+  NATIVE_MODES: () => NATIVE_MODES,
   OUTFIT_ITEMS: () => OUTFIT_ITEMS,
   PERF_DEFAULTS: () => PERF_DEFAULTS,
   PERF_ECO_PRESET: () => PERF_ECO_PRESET,
@@ -76,10 +78,19 @@ var PERF_ECO_PRESET = {
   perfFpsMode: "adaptive",
   perfMutterIdleMinutes: 5
 };
+var NATIVE_MODES = [
+  { key: "off", ko: "끄기 (기본 · 기존 엔진)", en: "Off (default · legacy engine)" },
+  { key: "on", ko: "켜기 (실험 · Rust 네이티브 엔진, 실패 시 자동 폴백)", en: "On (experimental · Rust native engine, auto-fallback)" }
+];
+var NATIVE_DEFAULTS = {
+  nativeMutter: "off"
+};
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   BODY_TYPES,
   FPS_MODES,
+  NATIVE_DEFAULTS,
+  NATIVE_MODES,
   OUTFIT_ITEMS,
   PERF_DEFAULTS,
   PERF_ECO_PRESET,

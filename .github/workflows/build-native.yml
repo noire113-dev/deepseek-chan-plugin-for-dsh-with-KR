@@ -1,0 +1,530 @@
+name: build-native
+
+# 네이티브 사이드카(dsc-helper, dsc-pet-native) 크로스 플랫폼 빌드 및 불변 릴리즈 자산 발행.
+# - Windows: windows-2025 고정(S12), MSVC vcvars64, Ninja, CMake, LLVM(LIBCLANG_PATH), GGML_NATIVE=OFF, /utf-8
+# - macOS:   macos-latest(arm64)에서 arm64 + x86_64 크로스 빌드, Metal 비활성(helper), lipo, codesign -v, Rosetta 스모크 테스트(S10, S13)
+# - 발행:    SHA256SUMS.txt + .tgz 아카이브를 워크플로 아티팩트로 올리고, 태그 지정 시 GitHub Release(native-v*)에 불변 자산으로 첨부(M3)
+on:
+  push:
+    tags:
+      - 'native-v*'
+  workflow_dispatch:
+    inputs:
+      component:
+        description: 'Build target component'
+        required: true
+        type: choice
+        options:
+          - all
+          - helper
+          - pet
+        default: all
+      tag:
+        description: 'Optional GitHub Release tag (e.g. native-v0.11.1). Leave empty to upload artifacts only.'
+        required: false
+        type: string
+        default: ''
+      prerelease:
+        description: 'Mark created GitHub Release as prerelease'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: Resolve build plan
+    runs-on: ubuntu-latest
+    outputs:
+      component: ${{ steps.resolve.outputs.component }}
+      build_helper: ${{ steps.resolve.outputs.build_helper }}
+      build_pet: ${{ steps.resolve.outputs.build_pet }}
+      release_tag: ${{ steps.resolve.outputs.release_tag }}
+      prerelease: ${{ steps.resolve.outputs.prerelease }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - id: resolve
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_COMPONENT: ${{ inputs.component }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            COMPONENT="${INPUT_COMPONENT:-all}"
+            RELEASE_TAG="${INPUT_TAG:-}"
+            PRERELEASE="${INPUT_PRERELEASE:-true}"
+          else
+            COMPONENT="all"
+            RELEASE_TAG="$REF_NAME"
+            PRERELEASE="true"
+          fi
+
+          if [ -n "$RELEASE_TAG" ] && [[ ! "$RELEASE_TAG" =~ ^native-v[0-9A-Za-z._-]+$ ]]; then
+            echo "Invalid release tag (expected native-v*): $RELEASE_TAG" >&2
+            exit 1
+          fi
+
+          HAS_HELPER="false"
+          HAS_PET="false"
+          [ -f "native/dsc-helper/Cargo.toml" ] && HAS_HELPER="true"
+          [ -f "native/dsc-pet/Cargo.toml" ] && HAS_PET="true"
+
+          BUILD_HELPER="false"
+          BUILD_PET="false"
+          case "$COMPONENT" in
+            all)
+              # Only build components present on this commit (e.g. v0.11.1 has dsc-helper only; v0.11.2 adds dsc-pet).
+              BUILD_HELPER="$HAS_HELPER"
+              BUILD_PET="$HAS_PET"
+              if [ "$BUILD_HELPER" != "true" ] && [ "$BUILD_PET" != "true" ]; then
+                echo "No native Cargo.toml manifests found under native/" >&2
+                exit 1
+              fi
+              ;;
+            helper)
+              if [ "$HAS_HELPER" != "true" ]; then
+                echo "Missing Cargo manifest: native/dsc-helper/Cargo.toml" >&2
+                exit 1
+              fi
+              BUILD_HELPER="true"
+              ;;
+            pet)
+              if [ "$HAS_PET" != "true" ]; then
+                echo "Missing Cargo manifest: native/dsc-pet/Cargo.toml" >&2
+                exit 1
+              fi
+              BUILD_PET="true"
+              ;;
+            *)
+              echo "Unsupported component: $COMPONENT" >&2
+              exit 1
+              ;;
+          esac
+
+          {
+            echo "component=$COMPONENT"
+            echo "build_helper=$BUILD_HELPER"
+            echo "build_pet=$BUILD_PET"
+            echo "release_tag=$RELEASE_TAG"
+            echo "prerelease=$PRERELEASE"
+          } >> "$GITHUB_OUTPUT"
+
+  build-windows:
+    name: Build Windows (x64)
+    needs: plan
+    runs-on: windows-2025
+    env:
+      CMAKE_GENERATOR: Ninja
+      GGML_NATIVE: 'OFF'
+      CL: '/utf-8'
+      CMAKE_C_FLAGS: '/utf-8'
+      CMAKE_CXX_FLAGS: '/utf-8'
+      CARGO_TARGET_DIR: 'C:\t'
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable (x86_64-pc-windows-msvc)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - name: Cache Cargo registry and git dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('native/**/Cargo.toml', 'native/**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Setup MSVC vcvars64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Setup Ninja, CMake, and LLVM (LIBCLANG_PATH)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not (Get-Command ninja -ErrorAction SilentlyContinue)) {
+            choco install ninja -y --no-progress
+          }
+          if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
+            choco install cmake -y --no-progress
+          }
+          $llvmBin = 'C:\Program Files\LLVM\bin'
+          if (-not (Test-Path (Join-Path $llvmBin 'libclang.dll'))) {
+            choco install llvm -y --no-progress
+          }
+          if (-not (Test-Path (Join-Path $llvmBin 'libclang.dll'))) {
+            throw "libclang.dll not found under $llvmBin"
+          }
+          "LIBCLANG_PATH=$llvmBin" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+          "$llvmBin" | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append
+          cmake --version
+          ninja --version
+          rustc --version
+          cargo --version
+
+      - name: Build and pack dsc-helper (win32-x64)
+        if: needs.plan.outputs.build_helper == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = 'native/dsc-helper/Cargo.toml'
+          if (-not (Test-Path $manifest)) {
+            throw "Missing Cargo manifest: $manifest"
+          }
+          $cargoArgs = @('build', '--release', '--manifest-path', $manifest, '--target', 'x86_64-pc-windows-msvc')
+          if (Test-Path 'native/dsc-helper/Cargo.lock') {
+            $cargoArgs += '--locked'
+          }
+          & cargo @cargoArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $bin = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc\release\dsc-helper.exe'
+          if (-not (Test-Path $bin)) {
+            throw "Built binary not found: $bin"
+          }
+
+          # Smoke check: verify startup hello handshake on stdout and clean EOF exit
+          $psi = New-Object System.Diagnostics.ProcessStartInfo
+          $psi.FileName = $bin
+          $psi.RedirectStandardInput = $true
+          $psi.RedirectStandardOutput = $true
+          $psi.UseShellExecute = $false
+          $proc = [System.Diagnostics.Process]::Start($psi)
+          $proc.StandardInput.Close()
+          $firstLine = $proc.StandardOutput.ReadLine()
+          if (-not $proc.WaitForExit(15000)) {
+            $proc.Kill()
+            throw 'dsc-helper smoke check timed out waiting for EOF exit'
+          }
+          if ($proc.ExitCode -ne 0) {
+            throw "dsc-helper smoke check exited with $($proc.ExitCode)"
+          }
+          $parsed = $firstLine | ConvertFrom-Json
+          if ($parsed.type -ne 'hello' -or $parsed.protocol -ne 1) {
+            throw "Unexpected hello handshake from dsc-helper: $firstLine"
+          }
+          Write-Host "dsc-helper hello verified: $firstLine"
+
+          New-Item -ItemType Directory -Force -Path 'dist\stage-helper' | Out-Null
+          Copy-Item -Path $bin -Destination 'dist\stage-helper\dsc-helper.exe' -Force
+          tar -czf 'dist\dsc-helper-win32-x64.tgz' -C 'dist\stage-helper' 'dsc-helper.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build and pack dsc-pet-native (win32-x64)
+        if: needs.plan.outputs.build_pet == 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $manifest = 'native/dsc-pet/Cargo.toml'
+          if (-not (Test-Path $manifest)) {
+            throw "Missing Cargo manifest: $manifest"
+          }
+          $cargoArgs = @('build', '--release', '--manifest-path', $manifest, '--target', 'x86_64-pc-windows-msvc')
+          if (Test-Path 'native/dsc-pet/Cargo.lock') {
+            $cargoArgs += '--locked'
+          }
+          & cargo @cargoArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $bin = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc\release\dsc-pet-native.exe'
+          if (-not (Test-Path $bin)) {
+            throw "Built binary not found: $bin"
+          }
+
+          New-Item -ItemType Directory -Force -Path 'dist\stage-pet' | Out-Null
+          Copy-Item -Path $bin -Destination 'dist\stage-pet\dsc-pet-native.exe' -Force
+          tar -czf 'dist\dsc-pet-native-win32-x64.tgz' -C 'dist\stage-pet' 'dsc-pet-native.exe'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Compute SHA-256 checksums (win32-x64)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $archives = Get-ChildItem -Path 'dist' -Filter '*.tgz' | Sort-Object Name
+          if ($archives.Count -eq 0) {
+            throw 'No .tgz archives produced on Windows'
+          }
+          $lines = foreach ($file in $archives) {
+            $hash = (Get-FileHash -Path $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($file.Name)"
+          }
+          $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+          [System.IO.File]::WriteAllText(
+            (Join-Path (Resolve-Path 'dist').Path 'SHA256SUMS-win32-x64.txt'),
+            (($lines -join "`n") + "`n"),
+            $utf8NoBom
+          )
+          Get-Content 'dist\SHA256SUMS-win32-x64.txt'
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-win32-x64
+          path: |
+            dist/*.tgz
+            dist/SHA256SUMS-win32-x64.txt
+          if-no-files-found: error
+
+  build-macos:
+    name: Build macOS (universal arm64 + x86_64)
+    needs: plan
+    runs-on: macos-latest
+    env:
+      CMAKE_GENERATOR: Ninja
+      GGML_NATIVE: 'OFF'
+      GGML_METAL: 'OFF'
+      CMAKE_ARGS: '-DGGML_NATIVE=OFF -DGGML_METAL=OFF'
+      MACOSX_DEPLOYMENT_TARGET: '12.0'
+      COPYFILE_DISABLE: '1'
+      CARGO_TERM_COLOR: always
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable (arm64 + x86_64)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Cargo registry and git dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            ~/.cargo/git/db/
+          key: ${{ runner.os }}-cargo-${{ hashFiles('native/**/Cargo.toml', 'native/**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-
+
+      - name: Setup CMake, Ninja, and Rosetta 2
+        shell: bash
+        run: |
+          set -euo pipefail
+          if ! command -v cmake >/dev/null 2>&1 || ! command -v ninja >/dev/null 2>&1; then
+            brew install cmake ninja
+          fi
+          if ! arch -x86_64 /usr/bin/true 2>/dev/null; then
+            softwareupdate --install-rosetta --agree-to-license
+          fi
+          arch -x86_64 /usr/bin/true
+          cmake --version
+          ninja --version
+          rustc --version
+          cargo --version
+
+      - name: Build, lipo, codesign, Rosetta-test, and pack dsc-helper (darwin-universal)
+        if: needs.plan.outputs.build_helper == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          MANIFEST="native/dsc-helper/Cargo.toml"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "Missing Cargo manifest: $MANIFEST" >&2
+            exit 1
+          fi
+          LOCK_ARG=()
+          if [ -f "native/dsc-helper/Cargo.lock" ]; then
+            LOCK_ARG+=(--locked)
+          fi
+
+          GGML_NATIVE=OFF GGML_METAL=OFF cargo build --release "${LOCK_ARG[@]}" \
+            --manifest-path "$MANIFEST" --target aarch64-apple-darwin
+          GGML_NATIVE=OFF GGML_METAL=OFF cargo build --release "${LOCK_ARG[@]}" \
+            --manifest-path "$MANIFEST" --target x86_64-apple-darwin
+
+          mkdir -p dist/stage-helper
+          lipo -create \
+            native/dsc-helper/target/aarch64-apple-darwin/release/dsc-helper \
+            native/dsc-helper/target/x86_64-apple-darwin/release/dsc-helper \
+            -output dist/stage-helper/dsc-helper
+          chmod 0755 dist/stage-helper/dsc-helper
+
+          lipo -info dist/stage-helper/dsc-helper | grep -q 'arm64'
+          lipo -info dist/stage-helper/dsc-helper | grep -q 'x86_64'
+
+          codesign -s - --force dist/stage-helper/dsc-helper
+          codesign -v --strict --verbose=2 dist/stage-helper/dsc-helper
+
+          # Smoke test both arm64 native and x86_64 under Rosetta (M11, S10, S13)
+          HELLO_ARM64="$(arch -arm64 ./dist/stage-helper/dsc-helper < /dev/null | head -n 1)"
+          HELLO_X64="$(arch -x86_64 ./dist/stage-helper/dsc-helper < /dev/null | head -n 1)"
+          echo "arm64 hello: $HELLO_ARM64"
+          echo "x86_64 (Rosetta) hello: $HELLO_X64"
+          python3 -c '
+          import json, sys
+          for label, raw in [("arm64", sys.argv[1]), ("x86_64", sys.argv[2])]:
+              msg = json.loads(raw)
+              assert msg.get("type") == "hello" and msg.get("protocol") == 1, f"{label}: {msg}"
+          ' "$HELLO_ARM64" "$HELLO_X64"
+
+          if [ -n "$(find dist/stage-helper -type l)" ]; then
+            echo "Symlinks are forbidden inside release archives" >&2
+            exit 1
+          fi
+          COPYFILE_DISABLE=1 tar -czf dist/dsc-helper-darwin-universal.tgz -C dist/stage-helper dsc-helper
+
+      - name: Build, lipo, codesign, Rosetta-test, and pack dsc-pet-native (darwin-universal)
+        if: needs.plan.outputs.build_pet == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          MANIFEST="native/dsc-pet/Cargo.toml"
+          if [ ! -f "$MANIFEST" ]; then
+            echo "Missing Cargo manifest: $MANIFEST" >&2
+            exit 1
+          fi
+          LOCK_ARG=()
+          if [ -f "native/dsc-pet/Cargo.lock" ]; then
+            LOCK_ARG+=(--locked)
+          fi
+
+          cargo build --release "${LOCK_ARG[@]}" \
+            --manifest-path "$MANIFEST" --target aarch64-apple-darwin
+          cargo build --release "${LOCK_ARG[@]}" \
+            --manifest-path "$MANIFEST" --target x86_64-apple-darwin
+
+          mkdir -p dist/stage-pet
+          lipo -create \
+            native/dsc-pet/target/aarch64-apple-darwin/release/dsc-pet-native \
+            native/dsc-pet/target/x86_64-apple-darwin/release/dsc-pet-native \
+            -output dist/stage-pet/dsc-pet-native
+          chmod 0755 dist/stage-pet/dsc-pet-native
+
+          lipo -info dist/stage-pet/dsc-pet-native | grep -q 'arm64'
+          lipo -info dist/stage-pet/dsc-pet-native | grep -q 'x86_64'
+
+          codesign -s - --force dist/stage-pet/dsc-pet-native
+          codesign -v --strict --verbose=2 dist/stage-pet/dsc-pet-native
+
+          # Rosetta & arm64 CLI argument validation smoke check:
+          # Missing --dsc-pipe/--dsc-assets must exit cleanly with code 1 (not SIGILL=132 or SIGKILL=137).
+          for ARCH in arm64 x86_64; do
+            set +e
+            arch "-$ARCH" ./dist/stage-pet/dsc-pet-native >/dev/null 2>&1
+            RC=$?
+            set -e
+            if [ "$RC" -ne 1 ]; then
+              echo "Unexpected exit code for dsc-pet-native ($ARCH): $RC (expected 1)" >&2
+              exit 1
+            fi
+          done
+
+          if [ -n "$(find dist/stage-pet -type l)" ]; then
+            echo "Symlinks are forbidden inside release archives" >&2
+            exit 1
+          fi
+          COPYFILE_DISABLE=1 tar -czf dist/dsc-pet-native-darwin-universal.tgz -C dist/stage-pet dsc-pet-native
+
+      - name: Compute SHA-256 checksums (darwin-universal)
+        shell: bash
+        run: |
+          set -euo pipefail
+          (
+            cd dist
+            shasum -a 256 ./*.tgz | sed 's| \./| |' | sort -k2 > SHA256SUMS-darwin-universal.txt
+          )
+          cat dist/SHA256SUMS-darwin-universal.txt
+
+      - name: Upload macOS artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-darwin-universal
+          path: |
+            dist/*.tgz
+            dist/SHA256SUMS-darwin-universal.txt
+          if-no-files-found: error
+
+  publish:
+    name: Merge SHA256SUMS and publish release
+    needs: [plan, build-windows, build-macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download platform artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: native-*
+          merge-multiple: true
+          path: release-assets
+
+      - name: Merge and verify SHA256SUMS.txt
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd release-assets
+          cat SHA256SUMS-*.txt | sort -k2 > SHA256SUMS.txt
+          rm -f SHA256SUMS-*.txt
+          sha256sum -c SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Upload combined release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-release-bundle
+          path: |
+            release-assets/*.tgz
+            release-assets/SHA256SUMS.txt
+          if-no-files-found: error
+
+      - name: Attach assets to GitHub Release (immutable)
+        if: needs.plan.outputs.release_tag != ''
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_SHA: ${{ github.sha }}
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          PRERELEASE: ${{ needs.plan.outputs.prerelease }}
+          COMPONENT: ${{ needs.plan.outputs.component }}
+        run: |
+          set -euo pipefail
+          if gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            # Immutable release policy (M3): never pass --clobber so published assets cannot be silently overwritten.
+            gh release upload "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" release-assets/*.tgz release-assets/SHA256SUMS.txt
+          else
+            FLAGS=(
+              --repo "$GITHUB_REPOSITORY"
+              --target "$GITHUB_SHA"
+              --title "$RELEASE_TAG"
+              --notes "Native sidecar binaries ($COMPONENT) built from commit ${GITHUB_SHA}."
+            )
+            if [ "$PRERELEASE" = "true" ]; then
+              FLAGS+=(--prerelease)
+            fi
+            gh release create "$RELEASE_TAG" release-assets/*.tgz release-assets/SHA256SUMS.txt "${FLAGS[@]}"
+          fi
+
+      - name: Write build summary
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.plan.outputs.release_tag }}
+          COMPONENT: ${{ needs.plan.outputs.component }}
+        run: |
+          {
+            echo "## Native Sidecar Build Summary"
+            echo ""
+            echo "- Component: \`$COMPONENT\`"
+            echo "- Release tag: \`${RELEASE_TAG:-<artifacts-only>}\`"
+            echo ""
+            echo '```text'
+            cat release-assets/SHA256SUMS.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

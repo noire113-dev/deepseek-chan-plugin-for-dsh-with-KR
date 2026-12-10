@@ -33,12 +33,15 @@ export function isListed(relPath, files) {
   })
 }
 
-// 정적 import/export만 본다. 동적 import()나 require는 이 저장소의 엔트리 경로에 없다.
+// 정적 import/export(JSON import 포함)와 new URL('./...', import.meta.url) 상대 참조를 함께 추적한다(S9).
 const staticImport = /^[ \t]*(?:import|export)\b[^'"]*?['"](\.{1,2}\/[^'"]*)['"]/gm
+const relativeUrlRef = /\bnew\s+URL\(\s*['"](\.{1,2}\/[^'"]*)['"]\s*,\s*import\.meta\.url\s*\)/g
 
-async function relativeImports(file) {
+async function relativeReferences(file) {
   const source = await readFile(file, 'utf8')
-  return [...source.matchAll(staticImport)].map((match) => match[1])
+  const imports = [...source.matchAll(staticImport)].map((match) => ({ specifier: match[1], isDir: false }))
+  const urls = [...source.matchAll(relativeUrlRef)].map((match) => ({ specifier: match[1], isDir: match[1].endsWith('/') }))
+  return [...imports, ...urls]
 }
 
 /** main과 exports가 가리키는 로컬 파일들(패키지 기준 상대 경로). */
@@ -54,7 +57,7 @@ function entryFiles(pkg) {
   return [...new Set(specs.map((spec) => posix(spec)))]
 }
 
-/** 엔트리에서 상대 import를 따라 도달하는 모든 파일(패키지 기준 상대 경로). */
+/** 엔트리에서 상대 import 및 new URL(..., import.meta.url)을 따라 도달하는 모든 파일·디렉터리(패키지 기준 상대 경로). */
 async function reachable(files) {
   const seen = new Set()
   const queue = [...entryFiles(JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8')))]
@@ -63,11 +66,19 @@ async function reachable(files) {
     if (seen.has(rel)) continue
     seen.add(rel)
     if (rel === 'package.json') continue
+    if (rel.endsWith('/')) {
+      const absoluteDir = resolve(root, rel)
+      const dirInfo = await stat(absoluteDir).catch(() => null)
+      assert.ok(dirInfo?.isDirectory(), `new URL이 가리키는 디렉터리가 없습니다: ${rel}`)
+      continue
+    }
     const absolute = resolve(root, rel)
     const info = await stat(absolute).catch(() => null)
     assert.ok(info?.isFile(), `패키지 엔트리가 가리키는 파일이 없습니다: ${rel}`)
-    for (const specifier of await relativeImports(absolute)) {
-      queue.push(posix(relative(root, resolve(dirname(absolute), specifier))))
+    if (rel.endsWith('.json')) continue
+    for (const ref of await relativeReferences(absolute)) {
+      const next = posix(relative(root, resolve(dirname(absolute), ref.specifier)))
+      queue.push(ref.isDir ? (next.endsWith('/') ? next : next + '/') : next)
     }
   }
   return seen
@@ -85,11 +96,15 @@ test('files 화이트리스트가 엔트리에서 도달하는 모든 상대 imp
   assert.ok(Array.isArray(files), 'package.json에 files 배열이 있어야 한다')
   const { reached, missing } = await missingFiles(files)
   assert.deepEqual(missing, [], `tarball에서 빠질 파일:\n${missing.join('\n')}`)
-  // 이슈 #18: host.js가 정적으로 가져오는 파일들(재귀 포함)이 실제로 검사 대상인지 확인한다.
+  // 이슈 #18 + S9: host.js가 정적으로 가져오는 파일들(재귀, 정적 JSON import, new URL 포함)이 실제로 검사 대상인지 확인한다.
   for (const expected of [
     'plugin/host.js',
     'plugin/app-icon.js',
     'plugin/pet-host.js',
+    'plugin/mutter-runtime.js',
+    'plugin/mutter-runtime.json',
+    'plugin/native-runtime.js',
+    'plugin/native-runtime.json',
     'plugins/dsh-tts/src/config.js',
     'plugins/dsh-tts/src/index.js',
     'plugins/dsh-tts/src/host.js',
@@ -99,11 +114,13 @@ test('files 화이트리스트가 엔트리에서 도달하는 모든 상대 imp
   for (const built of ['lib/client.js', 'assets/dsc.js', 'pet/settings.cjs']) assert.ok(isListed(built, files), `빌드 산출물 ${built}가 files에 없습니다`)
 })
 
-test('files에서 plugin/app-icon.js를 빼면 회귀를 잡는다', async () => {
+test('files에서 plugin/app-icon.js 또는 JSON 매니페스트를 빼면 회귀를 잡는다', async () => {
   const pkg = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'))
-  const broken = pkg.files.filter((item) => posix(stripDot(item)) !== 'plugin/app-icon.js')
-  const { missing } = await missingFiles(broken)
-  assert.deepEqual(missing, ['plugin/app-icon.js'])
+  for (const removed of ['plugin/app-icon.js', 'plugin/native-runtime.js', 'plugin/native-runtime.json', 'plugin/mutter-runtime.json']) {
+    const broken = pkg.files.filter((item) => posix(stripDot(item)) !== removed)
+    const { missing } = await missingFiles(broken)
+    assert.deepEqual(missing, [removed], `${removed} 누락을 잡아야 한다`)
+  }
 })
 
 test('화이트리스트 매칭: 디렉터리 항목과 정확한 파일 항목', () => {
