@@ -42,7 +42,7 @@ html body::before {
 }
 html body::after {
   content: ""; position: fixed; z-index: -1; pointer-events: none;
-  right: -1vw; bottom: 0; height: min(98vh, 1300px); aspect-ratio: 1600 / 1408;
+  right: -1vw; bottom: 0; height: min(98vh, 1300px); aspect-ratio: 4 / 3;
   background: url("wallpaper.png") right bottom / contain no-repeat;
   opacity: var(--dsc-wall-opacity, .32);
   -webkit-mask-image: linear-gradient(to right, transparent 0%, #000 30%);
@@ -105,7 +105,11 @@ html body[data-ds-dark-theme]::before {
     radial-gradient(ellipse at 80% 105%, #5f7cf540, transparent 55%),
     radial-gradient(ellipse at 15% -5%, #ff8fbd26, transparent 45%);
 }
-html body[data-ds-dark-theme]::after { display: none; }
+html body[data-ds-dark-theme]::after {
+  aspect-ratio: 16 / 9;
+  background-image: url("wallpaper-dark.png");
+  opacity: var(--dsc-wall-opacity, .26);
+}
 html body[data-ds-dark-theme] [class*="_userRow"] [class*="_bubble"] {
   background: linear-gradient(135deg, #2b3560eb, #43263aeb) !important;
   border: 1px solid #8fa6ff2e !important;
