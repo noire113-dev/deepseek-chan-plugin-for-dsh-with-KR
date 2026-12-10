@@ -11,6 +11,9 @@ const { chooseProfile, profileInUse } = require('./profile.cjs')
 const { OUTFIT_ITEMS, BODY_TYPES } = require('./settings.cjs')
 // 3D 모델 폴더: 호스트가 보낸 폴더를 dscpet://assets/__avatar/ 로 내준다 (페이지는 시작할 때 dsc-config로 3D 여부를 받음)
 const { AVATAR_PREFIX, normalizeAvatar, avatarKey, avatarBoot, resolveInside } = require('./avatar.cjs')
+// 성능·절약 설정: 호스트가 보낸 설정을 dsc-config 및 실시간 명령으로 반영
+const { normalizePerf, perfBootKey, perfBoot } = require('./perf.cjs')
+const fs = require('node:fs')
 
 /** 명령줄 인자 `--이름=값`의 값 (없으면 빈 문자열) */
 const arg = (name) => { const hit = process.argv.find((option) => option.startsWith(`--${name}=`)); return hit ? hit.slice(name.length + 3) : '' }
@@ -164,16 +167,28 @@ function track(on, grab, off) {
   tick()   // 창을 보이기 전에 먼저 커서 자리로 (잠깐 엉뚱한 자리에 떠 보이지 않게)
   tracker = setInterval(tick, 4)
 }
-// 캐릭터 코드(assets/dsc.js)가 바뀌면(플러그인 업데이트·재설치) 숨어 있을 때 페이지를 새로 불러옴. 떠 있는 동안 바뀌면 다음에 숨을 때.
-// (펫 프로세스는 DSH가 꺼질 때까지 남아 있어서, 안 그러면 창 안 캐릭터만 새 코드로 돌고 펫 창은 옛 코드로 돎)
+// 캐릭터 코드(assets/dsc.js)가 바뀌면(플러그인 업데이트·재설치) 숨어 있을 때 페이지를 새로 불러옴.
+// 상시 fs.watchFile(2초 폴링) 대신 시작 시 mtime을 기억해 두고, open/warm/hide 시점에만 stat으로 확인한다.
+const DSC_FILE = path.join(ASSETS, 'dsc.js')
+const readDscMtime = () => { try { return fs.statSync(DSC_FILE).mtimeMs } catch { return 0 } }
+let dscMtime = readDscMtime()
 let stale = false
-/** 캐릭터 코드가 바뀌었고 창이 숨어 있으면 페이지를 캐시 없이 새로 불러오기 */
-function reloadIfStale() { if (stale && win && !win.isDestroyed() && !win.isVisible()) { stale = false; pageReady = false; win.webContents.reloadIgnoringCache() } }
-require('node:fs').watchFile(path.join(ASSETS, 'dsc.js'), { interval: 2000 }, (now, before) => { if (now.mtimeMs !== before.mtimeMs) { stale = true; reloadIfStale() } })
+/** 캐릭터 코드 파일이 바뀌었는지 확인(바뀌었으면 stale 표시) */
+function checkDscStale() {
+  const now = readDscMtime()
+  if (now && dscMtime && now !== dscMtime) { dscMtime = now; stale = true }
+  else if (now && !dscMtime) dscMtime = now
+}
+/** 캐릭터 코드나 부트 설정이 바뀌었고 창이 숨어 있으면 페이지를 캐시 없이 새로 불러오기 */
+function reloadIfStale() {
+  checkDscStale()
+  if (stale && win && !win.isDestroyed() && !win.isVisible()) { stale = false; pageReady = false; win.webContents.reloadIgnoringCache() }
+}
 // 숨기라는 말을 받은 뒤 늦게 온 '자리 잡음(placed)'으로 다시 보이지 않게, 마지막 지시가 open인지 기억함
 let wanted = false
 // 3D 모델 설정: known = 호스트가 한 번이라도 알려 줌, bootedKey = 지금 페이지가 시작할 때 받은 설정 (다르면 숨어 있을 때 새로 불러옴)
 let avatar = normalizeAvatar(null), avatarKnown = false, bootedKey = null
+let perf = normalizePerf(null), perfBootedKey = null
 const avatarWaiters = []
 const AVATAR_WAIT = 3000   // 호스트가 설정을 안 보내면(예전 호스트) 이 시간 뒤 Live2D로 시작
 /** 호스트가 보낸 3D 모델 설정 반영: 처음이면 기다리던 페이지에 알려 주고, 페이지가 받은 것과 달라졌으면 새로 불러오기 예약 */
@@ -182,18 +197,31 @@ function setAvatar(message) {
   for (const resolve of avatarWaiters.splice(0)) resolve()
   if (bootedKey !== null && avatarKey(avatar) !== bootedKey) { stale = true; reloadIfStale() }
 }
+/** 호스트가 보낸 성능·절약 설정 반영: 텍스처 품질이 바뀌면 숨어 있을 때 재로딩, FPS·해상도는 실시간 전달 */
+function setPerf(message) {
+  perf = normalizePerf(message)
+  if (perfBootedKey !== null && perfBootKey(perf) !== perfBootedKey) { stale = true; reloadIfStale() }
+  toPage({ type: 'cmd', list: [['perf', [perfBoot(perf)]]] })
+}
 /** 페이지 시작 설정 (호스트 설정이 올 때까지 최대 AVATAR_WAIT 기다림) */
 async function pageConfig() {
   if (!avatarKnown) await new Promise((resolve) => { avatarWaiters.push(resolve); setTimeout(resolve, AVATAR_WAIT) })
   bootedKey = avatarKey(avatar)
-  return { avatar: avatarBoot(avatar) }
+  perfBootedKey = perfBootKey(perf)
+  return { avatar: avatarBoot(avatar), perf: perfBoot(perf) }
 }
 
-/** 호스트 메시지 처리: hide 는 여기서 숨김, open 은 회차 기억 뒤 페이지로, 그 밖(cmd)은 페이지로 */
+/** 호스트 메시지 처리: hide 는 여기서 숨김, quit 는 종료, open 은 회차 기억·갱신 확인 뒤 페이지로, 그 밖(cmd)은 페이지로 */
 const fromHost = (message) => {
   if (message.type === 'avatar') return setAvatar(message)
+  if (message.type === 'perf') return setPerf(message)
+  if (message.type === 'quit') { wanted = false; app.quit(); return }
   if (message.type === 'hide') { wanted = false; return hide() }
-  if (message.type === 'open') { wanted = true; seq = message.seq; clearTimeout(attachTimer) }
+  if (message.type === 'warm') { reloadIfStale(); return }
+  if (message.type === 'open') {
+    wanted = true; seq = message.seq; clearTimeout(attachTimer)
+    reloadIfStale()
+  }
   toPage(message)   // open · cmd
 }
 

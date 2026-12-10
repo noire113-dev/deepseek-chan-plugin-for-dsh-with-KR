@@ -11,6 +11,7 @@ import { createTaa } from "./taa.ts";
 import { aoParamsHash, aoReceivers, aoSettingsOf, aoStrengthOf, applyBakedAo, bakeAo, loadAoCache, saveAoCache, type AoBakeParams, type AoOption } from "./ao-bake.ts";
 import { log } from "./log.ts";
 import { resolveGaze, type GazeOverrides } from "./gaze.ts";
+import { computeRenderResolution, normalizeRenderScale } from "./texture-downscale.ts";
 import type { Lifetime } from "./lifetime.ts";
 import type { AvatarRig, RigFeature, RigMetrics, TouchShape } from "./rig.ts";
 
@@ -613,12 +614,14 @@ export function createAoSwitch(prepare: () => Promise<{ uniforms: ReturnType<typ
  * @param pet 펫 창(전신)이면 true, 창 안(상반신)이면 false
  * @returns rig, 불러오는 사이 꺼졌으면 null
  */
-export async function createThreeRig({ base, life, canvas, W, H, pet, outlineNormals, tuning }: {
+export async function createThreeRig({ base, life, canvas, W, H, pet, outlineNormals, tuning, perf }: {
   base: string; life: Lifetime; canvas: HTMLCanvasElement; W: number; H: number; pet: boolean;
   /** 외곽선 법선 출처 (설정 드롭다운, 없으면 avatar.json 값) */
   outlineNormals?: OutlineNormals;
   /** 사용자 표정 조정 (설정 화면 값, 매 프레임 읽음) */
   tuning?: () => RigTuning | undefined;
+  /** 성능 설정 (해상도 정책, 매 프레임 읽음) */
+  perf?: () => { renderScale?: string } | undefined;
 }): Promise<AvatarRig | null> {
   const json = await (await fetch(base + "avatar.json")).json() as AvatarProfile;
   if (json.outline && outlineNormals) json.outline.normals = outlineNormals;
@@ -1071,7 +1074,9 @@ export async function createThreeRig({ base, life, canvas, W, H, pet, outlineNor
     },
     chibiRegion(y) { return y < toCanvas(worldOf(bone("neck")) || headPos).y ? "head" : "body"; },
     setResolution(k) {
-      const ratio = (devicePixelRatio || 1) * (taa ? 1 : 1.5) * Math.max(1, k) * renderScale;   // TAA는 화면 배율 그대로 (지터 누적이 초과 표본 역할)
+      const baseRatio = (devicePixelRatio || 1) * (taa ? 1 : 1.5) * Math.max(1, k) * renderScale;   // TAA는 화면 배율 그대로 (지터 누적이 초과 표본 역할)
+      const scaleKey = normalizeRenderScale(perf?.()?.renderScale);
+      const ratio = scaleKey === "sharp" ? baseRatio : Math.min(baseRatio, computeRenderResolution(devicePixelRatio || 1, k, W, H, scaleKey, (taa ? 1 : 1.5) * renderScale));
       if (renderer.getPixelRatio() === ratio && canvas.width > 0) return;
       renderer.setPixelRatio(ratio);
       renderer.setSize(W, H, false);

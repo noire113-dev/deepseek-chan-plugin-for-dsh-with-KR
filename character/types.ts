@@ -59,6 +59,13 @@ export interface CharacterPrefs {
   extra?: { enabled?: boolean }
   /** 한국어 혼잣말: 켜면 영어 추론 요약을 호스트의 로컬 LLM으로 한국어로 바꿔 중얼거림 (실패하면 영어 그대로) */
   mutterKo?: { enabled?: boolean }
+  /** 성능·절약 설정 (기본값은 0.10.2 호환: 미리 띄우기 켜짐, 원본 4K, 선명 1.5×, FPS 제한 없음) */
+  perf?: {
+    petPrewarm?: boolean
+    textureQuality?: "original" | "balanced" | "eco"
+    renderScale?: "sharp" | "balanced" | "eco"
+    fpsMode?: "unlimited" | "adaptive" | "eco30"
+  }
 }
 
 /** 펫 창 preload가 넣어 주는 window.dscPet (메인 프로세스와의 통로) */
@@ -73,8 +80,8 @@ export interface PetBridge {
   press(on: boolean): void
   /** 펫 창 우클릭 메뉴 열기 */
   menu(): void
-  /** 페이지 시작 설정 (3D 모델 여부·외곽선, 메인 프로세스가 호스트 설정을 전달. 예전 펫 앱엔 없음) */
-  config?(): Promise<{ avatar?: CharacterPrefs["avatar"] } | null>
+  /** 페이지 시작 설정 (3D 모델 여부·외곽선·성능 설정, 메인 프로세스가 호스트 설정을 전달. 예전 펫 앱엔 없음) */
+  config?(): Promise<{ avatar?: CharacterPrefs["avatar"]; perf?: CharacterPrefs["perf"] } | null>
 }
 
 /** 한 프레임 동안 단계 사이에 넘기는 고개·몸·표정 누적값 (character/index.ts 절차 애니메이션) */

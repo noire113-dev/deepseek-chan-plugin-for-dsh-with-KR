@@ -22,7 +22,12 @@ var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: tru
 var settings_exports = {};
 __export(settings_exports, {
   BODY_TYPES: () => BODY_TYPES,
-  OUTFIT_ITEMS: () => OUTFIT_ITEMS
+  FPS_MODES: () => FPS_MODES,
+  OUTFIT_ITEMS: () => OUTFIT_ITEMS,
+  PERF_DEFAULTS: () => PERF_DEFAULTS,
+  PERF_ECO_PRESET: () => PERF_ECO_PRESET,
+  RENDER_SCALES: () => RENDER_SCALES,
+  TEXTURE_QUALITIES: () => TEXTURE_QUALITIES
 });
 module.exports = __toCommonJS(settings_exports);
 var OUTFIT_ITEMS = [
@@ -40,8 +45,44 @@ var BODY_TYPES = [
   { key: "type1", ko: "체형 1", en: "Body type 1", value: 0.4 },
   { key: "type2", ko: "체형 2 (꼬마)", en: "Body type 2 (chibi)", value: 1 }
 ];
+var TEXTURE_QUALITIES = [
+  { key: "original", ko: "원본 (4K · 기본)", en: "Original (4K · default)", maxSize: 0, scale: 1 },
+  { key: "balanced", ko: "균형 (최대 2K · VRAM 약 60% 절약)", en: "Balanced (max 2K · ~60% less VRAM)", maxSize: 2048, scale: 1 },
+  { key: "eco", ko: "절약 (절반 크기 · VRAM 약 75% 절약)", en: "Eco (half size · ~75% less VRAM)", maxSize: 2048, scale: 0.5 }
+];
+var RENDER_SCALES = [
+  { key: "sharp", ko: "선명 (기본 · 1.5×)", en: "Sharp (default · 1.5x)", mult: 1.5, maxPixels: 0 },
+  { key: "balanced", ko: "균형 (최대 1024px)", en: "Balanced (max 1024px)", mult: 1.15, maxPixels: 1024 },
+  { key: "eco", ko: "절약 (최대 720px)", en: "Eco (max 720px)", mult: 1, maxPixels: 720 }
+];
+var FPS_MODES = [
+  { key: "unlimited", ko: "제한 없음 (기본 · 모니터 주사율)", en: "Unlimited (default · monitor refresh)", idleFps: 0, activeFps: 0 },
+  { key: "adaptive", ko: "적응형 (대기 30fps · 동작 60fps)", en: "Adaptive (30 fps idle · 60 fps active)", idleFps: 30, activeFps: 60 },
+  { key: "eco30", ko: "절약 (30fps 고정)", en: "Eco (30 fps cap)", idleFps: 30, activeFps: 30 }
+];
+var PERF_DEFAULTS = {
+  perfPetPrewarm: true,
+  perfPetIdleExitMinutes: 0,
+  perfTextureQuality: "original",
+  perfRenderScale: "sharp",
+  perfFpsMode: "unlimited",
+  perfMutterIdleMinutes: 0
+};
+var PERF_ECO_PRESET = {
+  perfPetPrewarm: false,
+  perfPetIdleExitMinutes: 3,
+  perfTextureQuality: "balanced",
+  perfRenderScale: "balanced",
+  perfFpsMode: "adaptive",
+  perfMutterIdleMinutes: 5
+};
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {
   BODY_TYPES,
-  OUTFIT_ITEMS
+  FPS_MODES,
+  OUTFIT_ITEMS,
+  PERF_DEFAULTS,
+  PERF_ECO_PRESET,
+  RENDER_SCALES,
+  TEXTURE_QUALITIES
 });

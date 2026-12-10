@@ -26,8 +26,10 @@ export function workerExecutable(env = process.env, execPath = process.execPath)
  * @param {typeof fork} [options.forkImpl]
  * @param {string} [options.execPath]
  * @param {(message: string) => void} [options.log]
+ * @param {number} [options.idleMs] 유휴 시 워커 프로세스 종료 시간(ms, 기본 Infinity = 종료 안 함)
+ * @param {() => void} [options.onIdleUnload] 유휴 종료 직후 호스트 알림 (activeModel 초기화용)
  */
-export function createMutterWorker({ engineEntry, forkImpl = fork, execPath = workerExecutable(), log = () => {} }) {
+export function createMutterWorker({ engineEntry, forkImpl = fork, execPath = workerExecutable(), log = () => {}, idleMs = Infinity, onIdleUnload = () => {} }) {
   /** @type {import('node:child_process').ChildProcess | null} */
   let child = null
   let nextId = 1
@@ -36,6 +38,36 @@ export function createMutterWorker({ engineEntry, forkImpl = fork, execPath = wo
   let loadedPath = /** @type {string | null} */ (null)
   let loadingPath = ''
   let problem = /** @type {string | null} */ (null)
+  let currentIdleMs = typeof idleMs === 'number' && idleMs > 0 ? idleMs : Infinity
+  let idleTimer = /** @type {NodeJS.Timeout | null} */ (null)
+  let idleUnloaded = false
+
+  const clearIdleTimer = () => {
+    clearTimeout(/** @type {NodeJS.Timeout | undefined} */ (idleTimer))
+    idleTimer = null
+  }
+  /** @param {string} reason */
+  const killChild = (reason) => {
+    const proc = child
+    child = null; loadedPath = null; loadingPath = ''
+    for (const waiter of pending.values()) waiter.reject(Object.assign(new Error(reason), { code: 'disposed' }))
+    pending.clear()
+    if (proc && proc.exitCode === null) { proc.kill(); log('한국어 혼잣말 엔진 프로세스를 끝냈습니다') }
+  }
+  /** 유휴 종료 타이머 갱신: 모델이 올라와 있고 진행 중인 요청이 없을 때만 예약 */
+  const touchIdle = () => {
+    clearIdleTimer()
+    if (!child || !loadedPath || pending.size > 0 || !Number.isFinite(currentIdleMs) || currentIdleMs <= 0) return
+    idleTimer = setTimeout(() => {
+      idleTimer = null
+      if (!child || pending.size > 0) return
+      idleUnloaded = true
+      log('한국어 혼잣말 유휴 시간 경과로 엔진 프로세스를 내립니다')
+      killChild('혼잣말 엔진이 유휴 종료되었습니다')
+      try { onIdleUnload() } catch {}
+    }, currentIdleMs)
+    idleTimer.unref?.()
+  }
 
   /** 프로세스 띄우기 (이미 있으면 그대로) */
   const spawn = () => {
@@ -59,6 +91,7 @@ export function createMutterWorker({ engineEntry, forkImpl = fork, execPath = wo
     })
     const gone = () => {
       if (child !== proc) return
+      clearIdleTimer()
       child = null; loadedPath = null; loadingPath = ''
       for (const waiter of pending.values()) waiter.reject(Object.assign(new Error('혼잣말 엔진 프로세스가 끝났습니다'), { code: 'worker-exit' }))
       pending.clear()
@@ -82,6 +115,8 @@ export function createMutterWorker({ engineEntry, forkImpl = fork, execPath = wo
      */
     async warm(modelPath) {
       if (loadedPath === modelPath || loadingPath === modelPath) return
+      clearIdleTimer()
+      idleUnloaded = false
       loadingPath = modelPath
       try {
         const reply = await call({ type: 'load', modelPath, entry: await engineEntry() })
@@ -89,7 +124,10 @@ export function createMutterWorker({ engineEntry, forkImpl = fork, execPath = wo
         problem = reply.problem ?? null
         loadedPath = reply.problem ? null : modelPath
       } catch (error) { problem = String(/** @type {Error} */ (error)?.message ?? error) }
-      finally { if (loadingPath === modelPath) loadingPath = '' }
+      finally {
+        if (loadingPath === modelPath) loadingPath = ''
+        touchIdle()
+      }
     },
     /**
      * 영어 한 줄 → 한국어 혼잣말 (요청이 끊기면 프로세스 쪽 생성도 멈춤)
@@ -97,6 +135,8 @@ export function createMutterWorker({ engineEntry, forkImpl = fork, execPath = wo
      * @returns {Promise<string>}
      */
     async translate(modelPath, text, signal) {
+      clearIdleTimer()
+      idleUnloaded = false
       const entry = await engineEntry()
       const id = nextId   // 바로 아래 call이 이 번호를 씀 (사이에 await 없음)
       const onAbort = () => child?.send({ type: 'abort', target: id })
@@ -108,17 +148,25 @@ export function createMutterWorker({ engineEntry, forkImpl = fork, execPath = wo
       } catch (error) {
         problem = String(/** @type {Error} */ (error)?.message ?? error)
         throw error
-      } finally { signal?.removeEventListener('abort', onAbort) }
+      } finally {
+        signal?.removeEventListener('abort', onAbort)
+        touchIdle()
+      }
     },
-    /** 상태 조회: 불러온 모델 경로·마지막 실패 */
-    status() { return { loaded: loadedPath, problem } },
+    /** 유휴 종료 시간 동적 변경 (ms, 0 이하·Infinity면 종료 안 함. 값이 같으면 타이머를 건드리지 않음) @param {number} ms */
+    setIdleMs(ms) {
+      const next = typeof ms === 'number' && ms > 0 ? ms : Infinity
+      if (next === currentIdleMs) return
+      currentIdleMs = next
+      touchIdle()
+    },
+    /** 상태 조회: 불러온 모델 경로·마지막 실패 (유휴 종료 상태일 때만 idleUnloaded 표시) */
+    status() { return idleUnloaded ? { loaded: loadedPath, problem, idleUnloaded: true } : { loaded: loadedPath, problem } },
     /** 정리: 프로세스를 끝내 메모리를 돌려줌 (다시 부르면 새로 띄움) */
     async dispose() {
-      const proc = child
-      child = null; loadedPath = null; loadingPath = ''
-      for (const waiter of pending.values()) waiter.reject(Object.assign(new Error('혼잣말 엔진을 껐습니다'), { code: 'disposed' }))
-      pending.clear()
-      if (proc && proc.exitCode === null) { proc.kill(); log('한국어 혼잣말 엔진 프로세스를 끝냈습니다') }
+      clearIdleTimer()
+      idleUnloaded = false
+      killChild('혼잣말 엔진을 껐습니다')
     },
   }
 }

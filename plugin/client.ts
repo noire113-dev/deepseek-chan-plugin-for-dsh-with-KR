@@ -7,7 +7,7 @@ import { createLifetime } from '../character/lifetime.ts'
 import { log } from '../character/log.ts'
 import * as ttsClient from '../plugins/dsh-tts/src/client/index.js'
 import KOREAN_DICTIONARIES from './locales.ko.json'
-import { OUTFIT_ITEMS, BODY_TYPES as BODY_TYPE_ITEMS } from '../shared/settings.js'
+import { OUTFIT_ITEMS, BODY_TYPES as BODY_TYPE_ITEMS, TEXTURE_QUALITIES, RENDER_SCALES, FPS_MODES, PERF_DEFAULTS, PERF_ECO_PRESET } from '../shared/settings.js'
 import type { Lifetime } from '../character/lifetime.ts'
 import type { CharacterApi, CharacterPrefs } from '../character/types.ts'
 import type { ConfigForm, CredentialService, DshContext, InstallOutcome, PluginManager, RemoteError } from './dsh-types.ts'
@@ -40,6 +40,12 @@ interface PluginSettings {
   avatarBrowSmooth?: number | string
   avatarAo?: boolean
   avatarAoStrength?: number | string
+  perfPetPrewarm?: boolean
+  perfPetIdleExitMinutes?: number | string
+  perfTextureQuality?: string
+  perfRenderScale?: string
+  perfFpsMode?: string
+  perfMutterIdleMinutes?: number | string
   tts?: TtsSettings
 }
 /** 말풍선 음성 설정 (plugins/dsh-tts 설정과 같은 모양) */
@@ -93,6 +99,11 @@ const browScale = (value: number | string | undefined) => inRange(value, 0, 2, 1
 const browSmoothMs = (value: number | string | undefined) => inRange(value, 0, 300, 80)
 /** 3D 구운 AO 세기(0~1, 기본 0.6) @param value 설정값 */
 const aoStrength = (value: number | string | undefined) => inRange(value, 0, 1, 0.6)
+/** 유휴 종료·언로드 대기 시간(분 0~60, 0 = 끄기) */
+const idleMinutes = (value: number | string | undefined) => inRange(value, 0, 60, 0)
+const perfTextureQualityOf = (value: unknown) => (value === 'balanced' || value === 'eco' ? value : 'original') as 'original' | 'balanced' | 'eco'
+const perfRenderScaleOf = (value: unknown) => (value === 'balanced' || value === 'eco' ? value : 'sharp') as 'sharp' | 'balanced' | 'eco'
+const perfFpsModeOf = (value: unknown) => (value === 'adaptive' || value === 'eco30' ? value : 'unlimited') as 'unlimited' | 'adaptive' | 'eco30'
 // ---------- 단축키 ----------
 // 설정 칸을 눌러 원하는 키 조합을 그대로 눌러 등록하고, 실제 입력도 같은 규칙으로 해석한다.
 const SHORTCUT_HINT_ID = 'deepseek-harness-kr-shortcut-hint'
@@ -313,6 +324,13 @@ function characterPrefs(value: PluginSettings) {
     extra: { enabled: value.extraLines === true },
     // 한국어 혼잣말: 혼잣말할 때마다 읽는다 (모델·엔진은 호스트가 자동으로 준비)
     mutterKo: { enabled: value.mutterKo === true },
+    // 성능 및 절약: 펫 미리 띄우기·텍스처 품질(초기 로드)·해상도·FPS(즉시 반영)
+    perf: {
+      petPrewarm: value.perfPetPrewarm !== false,
+      textureQuality: perfTextureQualityOf(value.perfTextureQuality),
+      renderScale: perfRenderScaleOf(value.perfRenderScale),
+      fpsMode: perfFpsModeOf(value.perfFpsMode),
+    },
   }
 }
 
@@ -959,6 +977,24 @@ function settingsPage(ctx: DshContext, form: ConfigForm<PluginSettings>, updater
       } catch { setError(ko ? '설정을 저장하지 못했습니다.' : 'Could not save settings.') }
       finally { setPending(false) }
     }
+    /** 여러 설정 한 번에 저장 (mutate가 있으면 원자적 배치 저장, 없으면 순차 set 폴백) */
+    const changeMany = async (entries: Array<[string, unknown]>) => {
+      const current = form.getSnapshot()
+      if (current.status !== 'ready' || !current.writable) return
+      setError(''); setPending(true)
+      try {
+        let ok = true
+        if (typeof form.mutate === 'function') {
+          ok = await form.mutate(entries.map(([field, val]) => ({ op: 'set' as const, path: [field], value: val })))
+        } else {
+          for (const [field, val] of entries) {
+            if (!await form.set(field, val)) { ok = false; break }
+          }
+        }
+        if (!ok) setError(ko ? '설정을 저장하지 못했습니다.' : 'Could not save settings.')
+      } catch { setError(ko ? '설정을 저장하지 못했습니다.' : 'Could not save settings.') }
+      finally { setPending(false) }
+    }
     const row: React.CSSProperties = { display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 24 }
     const off = !state.writable || pending
     /** 소품·옷 한 항목 스위치 (기본 꺼짐) */
@@ -1032,6 +1068,55 @@ function settingsPage(ctx: DshContext, form: ConfigForm<PluginSettings>, updater
           React.createElement('input', { type: 'number', min: 0.5, max: 60, step: 0.5, style: { width: 90 }, value: sleepMinutes(state.value?.idleSleepMinutes), disabled: off,
             /** 대기 시간(분)을 범위 안으로 정리해 저장 */
             onChange: (event) => change('idleSleepMinutes', sleepMinutes(event.target.value)) }))),
+      React.createElement('section', { 'aria-label': ko ? '성능 및 절약' : 'Performance and resource saving', style: { display: 'grid', gap: 10, borderTop: '1px solid rgba(127,127,127,.25)', paddingTop: 14 } },
+        React.createElement('div', { style: { display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 } },
+          React.createElement('strong', null, ko ? '성능 및 절약' : 'Performance and resource saving'),
+          React.createElement('div', { style: { display: 'flex', gap: 8 } },
+            React.createElement('button', { type: 'button', disabled: off,
+              onClick: () => changeMany(Object.entries(PERF_ECO_PRESET)) },
+              ko ? '절약 권장값 적용' : 'Apply eco preset'),
+            React.createElement('button', { type: 'button', disabled: off,
+              onClick: () => changeMany(Object.entries(PERF_DEFAULTS)) },
+              ko ? '기본값 복원' : 'Restore defaults'))),
+        React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
+          ? '기본값은 기존 동작과 같습니다. RAM·VRAM·CPU 사용량을 줄이고 싶을 때 절약 권장값을 적용하거나 항목별로 조절하세요.'
+          : 'Defaults match existing behavior. Apply the eco preset or adjust items individually to lower RAM, VRAM, and CPU usage.'),
+        React.createElement('label', { style: row },
+          React.createElement('span', null, ko ? '바깥 펫 창 백그라운드 미리 띄우기' : 'Prewarm outside pet window in background'),
+          React.createElement('input', { type: 'checkbox', checked: state.value?.perfPetPrewarm !== false, disabled: off,
+            onChange: (event) => change('perfPetPrewarm', event.target.checked) })),
+        React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
+          ? '끄면 펫 창을 실제로 열 때만 프로세스를 띄워(온디맨드) 안 쓸 때 펫 RAM·VRAM을 0으로 유지합니다. 첫 열기 때 1~2초 걸릴 수 있습니다.'
+          : 'When off, the pet process starts only on demand (0 pet RAM/VRAM while unused). The first open may take 1-2 seconds.'),
+        React.createElement('label', { style: row },
+          React.createElement('span', null, ko ? '펫 창 숨김 후 자동 종료 (분, 0 = 종료 안 함)' : 'Exit hidden pet process after idle (min, 0 = keep)'),
+          React.createElement('input', { type: 'number', min: 0, max: 60, step: 1, style: { width: 90 }, value: idleMinutes(state.value?.perfPetIdleExitMinutes), disabled: off,
+            onChange: (event) => change('perfPetIdleExitMinutes', idleMinutes(event.target.value)) })),
+        React.createElement('label', { style: row },
+          React.createElement('span', null, ko ? 'Live2D 텍스처 품질 (새로고침·펫 숨김 후 적용)' : 'Live2D texture quality (applies on reload / pet hide)'),
+          React.createElement('select', { value: perfTextureQualityOf(state.value?.perfTextureQuality), disabled: off,
+            onChange: (event: React.ChangeEvent<HTMLSelectElement>) => change('perfTextureQuality', perfTextureQualityOf(event.target.value)) },
+            ...TEXTURE_QUALITIES.map((item) => React.createElement('option', { key: item.key, value: item.key }, ko ? item.ko : item.en)))),
+        React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
+          ? '균형/절약은 4K 원본을 불러올 때 축소해 GPU VRAM을 크게 줄입니다(축소 캔버스를 유지해 CPU RAM 약 85MB와 맞교환).'
+          : 'Balanced/Eco downscales 4K textures on load to cut GPU VRAM substantially (keeps resized canvases in CPU RAM, about 85 MB trade-off).'),
+        React.createElement('label', { style: row },
+          React.createElement('span', null, ko ? '렌더 해상도 상한' : 'Render resolution cap'),
+          React.createElement('select', { value: perfRenderScaleOf(state.value?.perfRenderScale), disabled: off,
+            onChange: (event: React.ChangeEvent<HTMLSelectElement>) => change('perfRenderScale', perfRenderScaleOf(event.target.value)) },
+            ...RENDER_SCALES.map((item) => React.createElement('option', { key: item.key, value: item.key }, ko ? item.ko : item.en)))),
+        React.createElement('label', { style: row },
+          React.createElement('span', null, ko ? '프레임 제한 (FPS)' : 'Frame rate limit (FPS)'),
+          React.createElement('select', { value: perfFpsModeOf(state.value?.perfFpsMode), disabled: off,
+            onChange: (event: React.ChangeEvent<HTMLSelectElement>) => change('perfFpsMode', perfFpsModeOf(event.target.value)) },
+            ...FPS_MODES.map((item) => React.createElement('option', { key: item.key, value: item.key }, ko ? item.ko : item.en)))),
+        React.createElement('label', { style: row },
+          React.createElement('span', null, ko ? '한국어 혼잣말 유휴 자동 언로드 (분, 0 = 유지)' : 'Unload Korean mutter LLM when idle (min, 0 = keep)'),
+          React.createElement('input', { type: 'number', min: 0, max: 60, step: 1, style: { width: 90 }, value: idleMinutes(state.value?.perfMutterIdleMinutes), disabled: off,
+            onChange: (event) => change('perfMutterIdleMinutes', idleMinutes(event.target.value)) })),
+        React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
+          ? '설정한 시간 동안 혼잣말 요청이 없으면 로컬 LLM 워커 프로세스를 내려 약 2GB RAM을 돌려줍니다. 다음 혼잣말 때 자동으로 다시 불러옵니다.'
+          : 'Stops the local LLM worker after idle time to reclaim about 2 GB RAM, reloading automatically on the next mutter.')),
       React.createElement('section', { 'aria-label': ko ? '3D 모델 (실험)' : '3D model (experimental)', style: { display: 'grid', gap: 10, borderTop: '1px solid rgba(127,127,127,.25)', paddingTop: 14 } },
         React.createElement('strong', null, ko ? '3D 모델 (실험)' : '3D model (experimental)'),
         React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko ? 'avatar.json과 모델 파일이 있는 폴더를 지정하면 캐릭터를 3D로 표시합니다. 바깥 펫 창에도 적용됩니다. 비워 두면 기본 캐릭터를 사용합니다. 화면을 새로 불러오면 적용됩니다.' : 'Set a folder with avatar.json and the model to draw the character in 3D (including the outside pet window). Empty uses the default character. Applies on reload.'),
@@ -1154,7 +1239,7 @@ function settingsPage(ctx: DshContext, form: ConfigForm<PluginSettings>, updater
 const HOST_STATUS_DELAY_MS = 15000
 
 /** 호스트가 알려 주는 한국어 혼잣말 준비 상태 (plugin/mutter-runtime.js status) */
-interface MutterState { phase?: string; done?: number; total?: number; problem?: string | null; model?: { loaded?: string | null; problem?: string | null } }
+interface MutterState { phase?: string; done?: number; total?: number; problem?: string | null; model?: { loaded?: string | null; problem?: string | null; idleUnloaded?: boolean; loading?: boolean } }
 /**
  * 한국어 혼잣말 준비 상태 한 줄 (켜져 있는 동안 2초마다 호스트 상태를 읽음)
  * @returns 표시할 문구, 꺼져 있거나 아직 모르면 빈 문자열
@@ -1166,9 +1251,11 @@ function mutterStatusText(state: MutterState | null | undefined, ko: boolean) {
   if (state.phase === 'model') return ko ? `모델 받는 중… ${percent}% (약 1.5GB)` : `Downloading model… ${percent}% (about 1.5 GB)`
   if (state.phase === 'error') return (ko ? '준비 실패: ' : 'Setup failed: ') + (state.problem ?? '') + (ko ? ' (껐다 켜면 다시 시도합니다)' : ' (turn off and on to retry)')
   if (state.model?.problem) return (ko ? '모델을 불러오지 못했습니다: ' : 'Could not load the model: ') + state.model.problem
-  if (state.phase === 'ready') return state.model?.loaded
-    ? (ko ? '준비 완료 · 모델이 메모리에 있음' : 'Ready · model in memory')
-    : (ko ? '모델 불러오는 중…' : 'Loading model…')
+  if (state.phase === 'ready') {
+    if (state.model?.loaded) return ko ? '준비 완료 · 모델이 메모리에 있음' : 'Ready · model in memory'
+    if (state.model?.idleUnloaded) return ko ? '대기 중 · 유휴 언로드됨 (필요 시 자동 불러옴)' : 'Standby · unloaded while idle (reloads on demand)'
+    return ko ? '모델 불러오는 중…' : 'Loading model…'
+  }
   return ''
 }
 function MutterStatus({ ko, on }: { ko: boolean; on: boolean }) {

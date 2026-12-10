@@ -8,5 +8,8 @@ import { createLifetime } from './lifetime.ts'
 const base = new URL('./', (document.currentScript as HTMLScriptElement).src).href   // currentScript는 처음 실행 중에만 있음
 const pet = window.__dscPetMode ? window.dscPet ?? null : null
 Promise.resolve(pet?.config?.()).catch(() => null).then((boot) => {
-  createCharacter({ base, life: createLifetime(), pet, prefs: boot?.avatar ? { avatar: boot.avatar } : {} })
+  const prefs: { avatar?: any; perf?: any } = {}
+  if (boot?.avatar) prefs.avatar = boot.avatar
+  if (boot?.perf) prefs.perf = boot.perf
+  createCharacter({ base, life: createLifetime(), pet, prefs })
 })

@@ -10,7 +10,7 @@ import { registerSpeechRoutes } from '../plugins/dsh-tts/src/index.js'
 import { createPetHandler, createPetManager, PET_PATH } from './pet-host.js'
 import { applyShortcutIcon } from './app-icon.js'
 import { AVATAR_CACHE_PATH, createAoCacheHandler } from './avatar-cache.js'
-import { OUTFIT_ITEMS, BODY_TYPES } from '../shared/settings.js'
+import { OUTFIT_ITEMS, BODY_TYPES, TEXTURE_QUALITIES, RENDER_SCALES, FPS_MODES, PERF_DEFAULTS } from '../shared/settings.js'
 import { createMutterHandler, MUTTER_KO_PATH } from './mutter-ko.js'
 import { createMutterWorker } from './mutter-worker.js'
 import { createMutterRuntime } from './mutter-runtime.js'
@@ -31,7 +31,7 @@ export const inject = ['webServer', 'connection']
  */
 /**
  * 설정 중 이 파일이 읽는 값 (volatile 참조일 수 있어 readLive로 읽음)
- * @typedef {{ tts?: unknown, appIcon?: unknown, avatarModelDir?: unknown, mutterKo?: unknown, mutterKoModel?: unknown, authCookieShort?: unknown }} HostConfig
+ * @typedef {{ tts?: unknown, appIcon?: unknown, avatarModelDir?: unknown, mutterKo?: unknown, mutterKoModel?: unknown, authCookieShort?: unknown, perfPetPrewarm?: unknown, perfPetIdleExitMinutes?: unknown, perfTextureQuality?: unknown, perfRenderScale?: unknown, perfFpsMode?: unknown, perfMutterIdleMinutes?: unknown }} HostConfig
  */
 
 // 말풍선 음성(TTS). 설정 화면이 쓰는 값은 모두 volatile이어야 한다(Settings는 volatile 필드만 쓴다).
@@ -128,6 +128,13 @@ export const Config = z.object({
   avatarAo: z.boolean().default(false).volatile(),
   // 실험: 3D AO 세기 (0~1). 간접광을 AO만큼 어둡게 하고 그림자 쪽으로 미는 정도, 매 프레임 반영
   avatarAoStrength: z.number().min(0).max(1).default(0.6).volatile(),
+  // 성능 및 절약 (기본값은 0.10.2 호환 유지, 설정 화면에서 프리셋·개별 토글로 절약 적용)
+  perfPetPrewarm: z.boolean().default(PERF_DEFAULTS.perfPetPrewarm).volatile(),
+  perfPetIdleExitMinutes: z.number().min(0).max(60).default(PERF_DEFAULTS.perfPetIdleExitMinutes).volatile(),
+  perfTextureQuality: z.union(TEXTURE_QUALITIES.map(({ key }) => z.const(key))).default(PERF_DEFAULTS.perfTextureQuality).volatile(),
+  perfRenderScale: z.union(RENDER_SCALES.map(({ key }) => z.const(key))).default(PERF_DEFAULTS.perfRenderScale).volatile(),
+  perfFpsMode: z.union(FPS_MODES.map(({ key }) => z.const(key))).default(PERF_DEFAULTS.perfFpsMode).volatile(),
+  perfMutterIdleMinutes: z.number().min(0).max(60).default(PERF_DEFAULTS.perfMutterIdleMinutes).volatile(),
 })
 export const ASSET_PATH = '/deepseek-harness-kr/assets'
 /** 호스트 쪽 진단 상태 조회 경로 (설정 화면이 시작 후 한 번 읽어 콘솔에 남김) */
@@ -247,11 +254,15 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
   // 경로는 설정값(volatile)을 요청마다 읽고, 꺼져 있으면 404, 준비 중이면 503(화면 쪽은 영어로 중얼거림)
   const log = (/** @type {string} */ message) => console.info('[deepseek-harness-kr]', message)
   const runtime = createMutterRuntime({ log })
-  // 엔진은 별도 프로세스에서(낮은 CPU 우선순위): 이 호스트는 엔진을 불러오지 않아 DSH가 멈추거나 느려지지 않는다
-  const mutter = createMutterWorker({ engineEntry: () => runtime.engineEntry(), log })
-  /** 준비가 끝난 모델 파일 (꺼져 있거나 준비 중이면 빈 문자열) */
+  /** 준비가 끝난 모델 파일 (꺼져 있거나 준비 중·유휴 종료 상태면 빈 문자열) */
   let activeModel = ''
+  // 엔진은 별도 프로세스에서(낮은 CPU 우선순위): 이 호스트는 엔진을 불러오지 않아 DSH가 멈추거나 느려지지 않는다
+  const mutter = createMutterWorker({ engineEntry: () => runtime.engineEntry(), log, onIdleUnload: () => { activeModel = '' } })
   ctx.effect(() => {
+    const readMutterIdleMs = () => {
+      const m = Number(readLive(config?.perfMutterIdleMinutes) ?? 0)
+      return Number.isFinite(m) && m > 0 ? m * 60000 : Infinity
+    }
     const settings = () => {
       const model = readLive(config?.mutterKoModel)
       return { enabled: readLive(config?.mutterKo) === true, custom: typeof model === 'string' ? model.trim().replace(/^"|"$/g, '') : '' }
@@ -273,6 +284,7 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
     // 시작한 뒤에 켜거나 모델 파일을 바꾸면 바로 준비, 끄면 메모리에서 내림 (설정은 volatile이라 몇 초마다 확인, 바뀐 경우에만. 실패하면 껐다 켜서 다시 시도)
     let starting = true
     const sync = () => {
+      mutter.setIdleMs(readMutterIdleMs())
       const { enabled, custom } = settings()
       const key = enabled ? 'on:' + custom : ''
       if (key === last) return
@@ -289,9 +301,24 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
   }, 'deepseek-harness-kr: korean mutters')
   ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: STATUS_PATH, handler: createStatusHandler(() => ({ appIcon: appIconProblem, mutterKo: { ...runtime.status(), model: mutter.status() } }), rejection) }), 'deepseek-harness-kr: status')
   ctx.effect(() => {
-    const pet = createPetManager({ assets, avatarDir: () => readLive(config?.avatarModelDir) })
+    const readPetIdleMs = () => {
+      const m = Number(readLive(config?.perfPetIdleExitMinutes) ?? 0)
+      return Number.isFinite(m) && m > 0 ? m * 60000 : 0
+    }
+    const readPetPerf = () => ({
+      textureQuality: readLive(config?.perfTextureQuality),
+      renderScale: readLive(config?.perfRenderScale),
+      fpsMode: readLive(config?.perfFpsMode),
+    })
+    const pet = createPetManager({ assets, avatarDir: () => readLive(config?.avatarModelDir), perf: readPetPerf, idleExitMs: readPetIdleMs })
     const unregister = ctx.webServer.register({ kind: 'prefix', path: PET_PATH, handler: createPetHandler(pet, rejection) })
-    return () => { unregister?.(); pet.dispose() }
+    let lastIdle = readPetIdleMs()
+    const timer = setInterval(() => {
+      const next = readPetIdleMs()
+      if (next !== lastIdle) { lastIdle = next; pet.refreshIdleExit() }
+    }, 4000)
+    timer.unref?.()
+    return () => { clearInterval(timer); unregister?.(); pet.dispose() }
   }, 'deepseek-harness-kr: pet')
   // 앱 아이콘(Windows 바로가기·macOS 앱 Finder 아이콘): 켜면 시작할 때·플러그인 업데이트 후에 적용하고, 끄면 원래 아이콘으로 되돌린다.
   // 설정은 volatile이라 몇 초마다 확인해 바뀐 경우에만 실행한다(같은 값이면 아무 것도 하지 않음).

@@ -17,6 +17,21 @@
     { key: "type1", ko: "체형 1", en: "Body type 1", value: 0.4 },
     { key: "type2", ko: "체형 2 (꼬마)", en: "Body type 2 (chibi)", value: 1 }
   ];
+  var TEXTURE_QUALITIES = [
+    { key: "original", ko: "원본 (4K · 기본)", en: "Original (4K · default)", maxSize: 0, scale: 1 },
+    { key: "balanced", ko: "균형 (최대 2K · VRAM 약 60% 절약)", en: "Balanced (max 2K · ~60% less VRAM)", maxSize: 2048, scale: 1 },
+    { key: "eco", ko: "절약 (절반 크기 · VRAM 약 75% 절약)", en: "Eco (half size · ~75% less VRAM)", maxSize: 2048, scale: 0.5 }
+  ];
+  var RENDER_SCALES = [
+    { key: "sharp", ko: "선명 (기본 · 1.5×)", en: "Sharp (default · 1.5x)", mult: 1.5, maxPixels: 0 },
+    { key: "balanced", ko: "균형 (최대 1024px)", en: "Balanced (max 1024px)", mult: 1.15, maxPixels: 1024 },
+    { key: "eco", ko: "절약 (최대 720px)", en: "Eco (max 720px)", mult: 1, maxPixels: 720 }
+  ];
+  var FPS_MODES = [
+    { key: "unlimited", ko: "제한 없음 (기본 · 모니터 주사율)", en: "Unlimited (default · monitor refresh)", idleFps: 0, activeFps: 0 },
+    { key: "adaptive", ko: "적응형 (대기 30fps · 동작 60fps)", en: "Adaptive (30 fps idle · 60 fps active)", idleFps: 30, activeFps: 60 },
+    { key: "eco30", ko: "절약 (30fps 고정)", en: "Eco (30 fps cap)", idleFps: 30, activeFps: 30 }
+  ];
 
   // character/layout.ts
   var HOME_GAP = 8;
@@ -354,7 +369,12 @@
     };
     link.post = (path, body = {}) => {
       deps.onUse();
-      if ((path === "warm" || path === "open") && deps.avatar) body = { ...body, avatar: deps.avatar() };
+      if (path === "warm" || path === "open") {
+        const extra = {};
+        if (deps.avatar) extra.avatar = deps.avatar();
+        if (deps.perf) extra.perf = deps.perf();
+        if (Object.keys(extra).length) body = { ...body, ...extra };
+      }
       return fetch2(url + path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }).then((response) => response.ok ? response.json() : postRefused(path, response)).then((reply) => {
         if (reply?.state) link.petState = path === "hide" && reply.state === "shown" ? "hidden" : reply.state;
         return reply;
@@ -373,7 +393,7 @@
     const report = (event) => {
       const stderr = event.stderr ? ["\n" + String(event.stderr)] : [];
       if (event.type === "error") log2.warnOnce(`error:${event.message}`, "펫 창 오류:", event.message, ...stderr);
-      else if (event.type === "closed" && ((event.code ?? 0) !== 0 || event.signal)) {
+      else if (event.type === "closed" && event.reason !== "idle" && ((event.code ?? 0) !== 0 || event.signal)) {
         const exit = [event.code !== void 0 && `code ${event.code}`, event.signal && `signal ${event.signal}`].filter(Boolean).join(", ");
         log2.warnOnce(`closed:${exit}`, `펫 프로세스 비정상 종료 (${exit}):`, ...stderr);
       } else if (event.type === "log") log2.warnOnce(`log:${event.text}`, `펫 창 ${event.level}:`, event.text);
@@ -458,12 +478,13 @@
       if (link.opening && now() - link.opening > 15e3) link.opening = 0;
       if (!link.open && !link.opening && !link.follow) return;
       if (link.open || link.follow) {
-        const { dock, outfit, avatar } = deps.dockState();
-        const sig = JSON.stringify([dock, outfit, avatar]);
+        const { dock, outfit, avatar, perf } = deps.dockState();
+        const sig = JSON.stringify([dock, outfit, avatar, perf]);
         if (sig !== link.last) {
           link.last = sig;
           link.queue.push(["dock", [dock]], ["outfit", [outfit]]);
           if (avatar !== void 0) link.queue.push(["avatar", [avatar]]);
+          if (perf !== void 0) link.queue.push(["perf", [perf]]);
         }
         const dragNow = deps.dragKey(), shoulderNow = deps.shoulderGrab?.() !== false, dragSig = dragNow + "|" + shoulderNow;
         if (dragSig !== link.dragMod) {
@@ -482,6 +503,7 @@
       if (!url) return;
       link.poll();
       const warmUp = (tries = 0) => {
+        if (deps.prewarm?.() === false) return;
         if (link.open || link.follow || link.supported && link.petState !== "none") return;
         if (!link.supported) {
           link.poll();
@@ -493,7 +515,7 @@
           return;
         }
         (globalThis.requestIdleCallback || ((callback) => setTimeout(callback, 0)))(() => {
-          if (link.petState === "none") link.post("warm");
+          if (deps.prewarm?.() !== false && link.petState === "none") link.post("warm");
         }, { timeout: 5e3 });
       };
       setTimeout(warmUp, 5e3);
@@ -526,6 +548,53 @@
       link.post("open", { from: pose, to: pose, seq: ++link.seq });
     };
     return link;
+  }
+
+  // character/frame-pacing.ts
+  var MODE_MAP = new Map(
+    FPS_MODES.map((item) => [item.key, { idleFps: item.idleFps, activeFps: item.activeFps }])
+  );
+  function normalizeFpsMode(value) {
+    return value === "adaptive" || value === "eco30" ? value : "unlimited";
+  }
+  function targetFpsFor(mode, active) {
+    const entry = MODE_MAP.get(normalizeFpsMode(mode));
+    if (!entry) return 0;
+    return active ? entry.activeFps : entry.idleFps;
+  }
+  function createFramePacer(toleranceMs = 2.5) {
+    let nextAllowed = -Infinity;
+    let lastFps = 0;
+    return {
+      /**
+       * 이번 rAF 시각(ms)에 place()+tick()을 실행할지 판정
+       * @param timeMs rAF 타임스탬프(ms)
+       * @param mode FPS 제한 모드
+       * @param active 활성 상태 여부
+       */
+      shouldRender(timeMs, mode, active) {
+        const fps = targetFpsFor(mode, active);
+        if (fps <= 0) {
+          lastFps = 0;
+          nextAllowed = -Infinity;
+          return true;
+        }
+        const interval = 1e3 / fps;
+        if (fps !== lastFps || !Number.isFinite(nextAllowed) || timeMs < nextAllowed - interval * 4) {
+          lastFps = fps;
+          nextAllowed = timeMs + interval;
+          return true;
+        }
+        if (timeMs + toleranceMs < nextAllowed) return false;
+        nextAllowed = timeMs - nextAllowed > interval ? timeMs + interval : nextAllowed + interval;
+        return true;
+      },
+      /** 대기 해제·그리기 재개 시 첫 프레임을 즉시 그리도록 상태 초기화 */
+      reset() {
+        nextAllowed = -Infinity;
+        lastFps = 0;
+      }
+    };
   }
 
   // character/speech.ts
@@ -797,6 +866,151 @@
     responsiveness: 1
   };
 
+  // character/texture-downscale.ts
+  var TEXTURE_MAP = new Map(
+    TEXTURE_QUALITIES.map((item) => [item.key, { maxSize: item.maxSize, scale: item.scale }])
+  );
+  var SCALE_MAP = new Map(
+    RENDER_SCALES.map((item) => [item.key, { mult: item.mult, maxPixels: item.maxPixels }])
+  );
+  function normalizeTextureQuality(value) {
+    return value === "balanced" || value === "eco" ? value : "original";
+  }
+  function normalizeRenderScale(value) {
+    return value === "balanced" || value === "eco" ? value : "sharp";
+  }
+  function computeDownscaleSize(width, height, quality) {
+    if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return null;
+    const spec = TEXTURE_MAP.get(normalizeTextureQuality(quality));
+    if (!spec) return null;
+    let targetW = Math.max(1, Math.round(width * spec.scale));
+    let targetH = Math.max(1, Math.round(height * spec.scale));
+    if (spec.maxSize > 0 && Math.max(targetW, targetH) > spec.maxSize) {
+      const ratio = spec.maxSize / Math.max(targetW, targetH);
+      targetW = Math.max(1, Math.round(targetW * ratio));
+      targetH = Math.max(1, Math.round(targetH * ratio));
+    }
+    if (targetW >= width && targetH >= height) return null;
+    return { width: targetW, height: targetH };
+  }
+  function computeRenderResolution(dpr, k, W, H, scaleKey, baseFactor) {
+    const safeDpr = Number.isFinite(dpr) && dpr > 0 ? dpr : 1;
+    const safeK = Math.max(1, Number.isFinite(k) ? k : 1);
+    const spec = SCALE_MAP.get(normalizeRenderScale(scaleKey)) ?? { mult: 1.5, maxPixels: 0 };
+    const mult = baseFactor !== void 0 ? Math.min(baseFactor, spec.mult) : spec.mult;
+    const desired = safeDpr * mult * safeK;
+    if (spec.maxPixels <= 0) return desired;
+    const side = Math.max(1, W, H);
+    return Math.min(desired, spec.maxPixels / side);
+  }
+  function loadImageElement(url, crossOrigin) {
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      if (crossOrigin) img.crossOrigin = crossOrigin;
+      img.onload = () => resolve(img);
+      img.onerror = () => reject(new Error(`Failed to load texture: ${url}`));
+      img.src = url;
+    });
+  }
+  async function loadDownscaledTextureSource(url, quality, options = {}) {
+    let decoded = null;
+    let fallbackImg = null;
+    let srcW = 0;
+    let srcH = 0;
+    if (typeof fetch === "function" && typeof createImageBitmap === "function") {
+      try {
+        const response = await fetch(url);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const blob = await response.blob();
+        decoded = await createImageBitmap(blob);
+        srcW = decoded.width;
+        srcH = decoded.height;
+      } catch {
+        decoded?.close?.();
+        decoded = null;
+      }
+    }
+    if (!decoded) {
+      fallbackImg = await loadImageElement(url, options.crossOrigin);
+      srcW = fallbackImg.naturalWidth || fallbackImg.width;
+      srcH = fallbackImg.naturalHeight || fallbackImg.height;
+    }
+    const target = computeDownscaleSize(srcW, srcH, quality);
+    if (!target) {
+      if (fallbackImg) return { source: fallbackImg, canvas: null };
+      const canvas2 = document.createElement("canvas");
+      canvas2.width = srcW;
+      canvas2.height = srcH;
+      const ctx2 = canvas2.getContext("2d");
+      if (!ctx2) {
+        decoded.close();
+        return { source: await loadImageElement(url, options.crossOrigin), canvas: null };
+      }
+      ctx2.drawImage(decoded, 0, 0);
+      decoded.close();
+      return { source: canvas2, canvas: canvas2 };
+    }
+    const canvas = document.createElement("canvas");
+    canvas.width = target.width;
+    canvas.height = target.height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      decoded?.close?.();
+      if (fallbackImg) return { source: fallbackImg, canvas: null };
+      return { source: await loadImageElement(url, options.crossOrigin), canvas: null };
+    }
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(decoded || fallbackImg, 0, 0, target.width, target.height);
+    decoded?.close?.();
+    if (fallbackImg) fallbackImg.src = "";
+    return { source: canvas, canvas };
+  }
+  function createSequentialSetupEssentials(quality, created) {
+    return async function setupEssentialsDownscaled(context, next) {
+      if (!context.settings) throw new TypeError("Missing settings.");
+      const live2DModel = context.live2dModel;
+      const texturePaths = context.settings.textures || [];
+      const crossOrigin = context.options?.crossOrigin;
+      const textures = [];
+      for (const tex of texturePaths) {
+        const url = context.settings.resolveURL(tex);
+        const { source, canvas } = await loadDownscaledTextureSource(url, quality, { crossOrigin });
+        if (canvas) created.canvases.push(canvas);
+        const baseTexture = new window.PIXI.BaseTexture(source, {
+          alphaMode: window.PIXI.ALPHA_MODES?.UNPACK ?? 1
+        });
+        const texture = new window.PIXI.Texture(baseTexture);
+        created.textures.push(texture);
+        textures.push(texture);
+      }
+      await next();
+      if (context.internalModel) {
+        live2DModel.internalModel = context.internalModel;
+        live2DModel.emit("modelLoaded", context.internalModel);
+      } else {
+        throw new TypeError("Missing internal model.");
+      }
+      live2DModel.textures = textures;
+      live2DModel.emit("textureLoaded", live2DModel.textures);
+    };
+  }
+  function destroyDownscaledTextures(created) {
+    for (const texture of created.textures.splice(0)) {
+      try {
+        texture.destroy?.(true);
+      } catch {
+      }
+    }
+    for (const canvas of created.canvases.splice(0)) {
+      try {
+        canvas.width = 0;
+        canvas.height = 0;
+      } catch {
+      }
+    }
+  }
+
   // character/rig-live2d.ts
   var FEATURES = /* @__PURE__ */ new Set(["bodyType", "earHide"]);
   async function loadLive2DScripts(load) {
@@ -806,17 +1020,60 @@
   }
   async function createLive2DRig({ base: base2, life, pet: pet2, prefs, canvas, W, H, chestDrag }) {
     const BASE = base2;
-    const app = new PIXI.Application({ view: canvas, width: W, height: H, sharedTicker: false, autoStart: false, backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: (devicePixelRatio || 1) * 1.5 });
+    const resolveResolution = (k) => computeRenderResolution(devicePixelRatio || 1, k, W, H, prefs.perf?.renderScale);
+    const app = new PIXI.Application({ view: canvas, width: W, height: H, sharedTicker: false, autoStart: false, backgroundAlpha: 0, antialias: true, autoDensity: true, resolution: resolveResolution(1) });
     const systemTicker = (on) => {
       try {
         app.renderer.plugins.interaction.useSystemTicker = on;
       } catch {
       }
     };
-    life.add(() => app.destroy(true, { children: true }));
-    const model = await PIXI.live2d.Live2DModel.from(BASE + MODEL_FILES.model, { autoUpdate: false, autoInteract: false, idleMotionGroup: MODEL_FILES.idleMotionGroup });
+    let savedSystemMaxFps = null;
+    let lastAppliedMaxFps = null;
+    const setMaxFps = (fps) => {
+      const next = Number.isFinite(fps) && fps > 0 ? fps : 0;
+      if (next === lastAppliedMaxFps) return;
+      try {
+        const ticker = PIXI.Ticker?.system;
+        if (!ticker || typeof ticker.maxFPS !== "number") return;
+        if (savedSystemMaxFps === null) savedSystemMaxFps = ticker.maxFPS;
+        ticker.maxFPS = next;
+        lastAppliedMaxFps = next;
+      } catch {
+      }
+    };
+    const downscaled = { textures: [], canvases: [] };
+    life.add(() => {
+      if (savedSystemMaxFps !== null) {
+        try {
+          if (PIXI.Ticker?.system) PIXI.Ticker.system.maxFPS = savedSystemMaxFps;
+        } catch {
+        }
+        savedSystemMaxFps = null;
+        lastAppliedMaxFps = null;
+      }
+      app.destroy(true, { children: true });
+      destroyDownscaledTextures(downscaled);
+    });
+    const textureQuality = normalizeTextureQuality(prefs.perf?.textureQuality);
+    let model;
+    const factory = PIXI.live2d?.Live2DFactory;
+    const middlewares = factory?.live2DModelMiddlewares;
+    const origSetup = factory?.setupEssentials;
+    const setupIndex = textureQuality !== "original" && Array.isArray(middlewares) && origSetup ? middlewares.indexOf(origSetup) : -1;
+    if (setupIndex >= 0) {
+      middlewares[setupIndex] = createSequentialSetupEssentials(textureQuality, downscaled);
+      try {
+        model = await PIXI.live2d.Live2DModel.from(BASE + MODEL_FILES.model, { autoUpdate: false, autoInteract: false, idleMotionGroup: MODEL_FILES.idleMotionGroup });
+      } finally {
+        middlewares[setupIndex] = origSetup;
+      }
+    } else {
+      model = await PIXI.live2d.Live2DModel.from(BASE + MODEL_FILES.model, { autoUpdate: false, autoInteract: false, idleMotionGroup: MODEL_FILES.idleMotionGroup });
+    }
     if (life.stopped) {
       model.destroy();
+      destroyDownscaledTextures(downscaled);
       return null;
     }
     app.stage.addChild(model);
@@ -1167,7 +1424,7 @@
         return ((y - model.y) / model.scale.y - y0) / (y1 - y0) < GEOMETRY.chibiHeadBottom ? "head" : "body";
       },
       setResolution(k) {
-        const res = DPR * Math.max(1, k);
+        const res = typeof resolveResolution === "function" ? resolveResolution(k) : DPR * Math.max(1, k);
         if (app.renderer.resolution === res) return;
         app.renderer.resolution = res;
         app.renderer.resize(W, H);
@@ -1178,7 +1435,8 @@
       tick(time) {
         app.ticker.update(time);
       },
-      systemTicker
+      systemTicker,
+      setMaxFps
     };
   }
 
@@ -1844,7 +2102,7 @@
         const dragLift = { x: 0, v: 0 };
         const dragShift = { x: 0, v: 0 };
         let chestFrom = null, chestPulling = false;
-        const rig = AVATAR ? await (window.DscRigThree?.createThreeRig({ base: new URL(pet2 ? "__avatar/" : "../avatar/", new URL(BASE, location.href)).href, life, canvas, W, H, pet: !!pet2, outlineNormals: prefs.avatar?.outline, tuning: () => prefs.avatar }).catch((error) => {
+        const rig = AVATAR ? await (window.DscRigThree?.createThreeRig({ base: new URL(pet2 ? "__avatar/" : "../avatar/", new URL(BASE, location.href)).href, life, canvas, W, H, pet: !!pet2, outlineNormals: prefs.avatar?.outline, tuning: () => prefs.avatar, perf: () => prefs.perf }).catch((error) => {
           log.warnOnce("rig-three-load", "3D 모델을 불러오지 못했습니다 (avatarModelDir·avatar.json 확인):", error);
           return null;
         }) ?? null) : await createLive2DRig({ base: BASE, life, pet: pet2, prefs, canvas, W, H, chestDrag: { lift: dragLift, shift: dragShift } });
@@ -1917,6 +2175,10 @@
           voice: () => voiceState,
           /** 펫 창도 같은 렌더러로: 3D 모델 사용 여부·외곽선 (창 안 캐릭터가 처음 뜰 때 정한 값) */
           avatar: () => ({ enabled: AVATAR, outline: prefs.avatar?.outline }),
+          /** 펫 창도 같은 성능·절약 설정으로 */
+          perf: () => prefs.perf,
+          /** 백그라운드 미리 띄우기 허용 여부 (false면 온디맨드 기동) */
+          prewarm: () => prefs.perf?.petPrewarm !== false,
           /** 시작 연출이 끝났고 작업 중이 아니며 화면이 보이는 상태 여부 */
           idle: () => intro.phase === "done" && !running && !document.hidden,
           /** 캔버스만 숨김 상태 여부 */
@@ -2596,6 +2858,26 @@
         };
         const hideChipVisible = ({ pet: pet3 = PET, isHidden = hidden, mobileHiddenNow = mobileHidden() } = {}) => !pet3 && isHidden && !mobileHiddenNow && !pageHiddenNow();
         let placeErrorWarned = false;
+        const framePacer = createFramePacer();
+        let lastInteractionAt = 0;
+        const markInteraction = () => {
+          lastInteractionAt = performance.now();
+        };
+        addEventListener("pointermove", markInteraction, { passive: true });
+        addEventListener("pointerdown", markInteraction, { passive: true });
+        const fpsActiveNow = () => drag.on || !!drag.pending || petTracking || walking() || walk.phase === "recover" || !!free.anim || intro.phase !== "done" || bubble.classList.contains("show") || voiceState?.speaking === true || performance.now() - lastInteractionAt < 1e3;
+        const paceRaf = (time) => {
+          const fpsMode = prefs.perf?.fpsMode;
+          const activeNow = fpsMode && fpsMode !== "unlimited" ? fpsActiveNow() : true;
+          rig.setMaxFps?.(targetFpsFor(fpsMode, activeNow));
+          return framePacer.shouldRender(time, fpsMode, activeNow);
+        };
+        hooks.syncPerf = () => {
+          framePacer.reset();
+          rig.setMaxFps?.(targetFpsFor(prefs.perf?.fpsMode, fpsActiveNow()));
+          lastPlaceKey = "";
+          setRes(shown.k || 1);
+        };
         let rafIdle = false;
         const wakeRaf = () => {
           if (rafIdle) {
@@ -2607,6 +2889,10 @@
         const raf = (time) => {
           if (rafIdle) {
             systemTicker(false);
+            return;
+          }
+          if (typeof paceRaf === "function" && !paceRaf(time)) {
+            requestAnimationFrame(raf);
             return;
           }
           if (hidden) {
@@ -4643,7 +4929,12 @@
             y: Math.round(waistY - petK * WAIST_PET),
             win: { l: Math.round(topLeft.x), t: Math.round(topLeft.y), r: Math.round(bottomRight.x), b: Math.round(bottomRight.y) }
           };
-          return { dock, outfit: prefs.outfit || {}, avatar: AVATAR ? { browScale: prefs.avatar?.browScale, browSmooth: prefs.avatar?.browSmooth } : void 0 };
+          return {
+            dock,
+            outfit: prefs.outfit || {},
+            avatar: AVATAR ? { browScale: prefs.avatar?.browScale, browSmooth: prefs.avatar?.browSmooth } : void 0,
+            perf: prefs.perf ? { renderScale: prefs.perf.renderScale, fpsMode: prefs.perf.fpsMode } : void 0
+          };
         };
         const petOpenScreenPose = () => {
           const pose2 = SLEEP.state === "active" && shown.k > 0 ? { k: shown.k, x: shown.x, y: shown.y } : dockTarget(homePose());
@@ -4757,6 +5048,14 @@
             avatar: (args) => {
               const value = args[0];
               if (value && typeof value === "object") prefs.avatar = { ...prefs.avatar, browScale: value.browScale, browSmooth: value.browSmooth };
+            },
+            /** 성능·절약 설정(FPS·해상도) 실시간 반영 */
+            perf: (args) => {
+              const value = args[0];
+              if (value && typeof value === "object") {
+                prefs.perf = { ...prefs.perf, ...value };
+                hooks.syncPerf?.();
+              }
             },
             /** 붙을 자리 갱신 */
             dock: (args) => {
@@ -4877,8 +5176,10 @@
       /** 플러그인 설정 변경 반영. 패널 숨김(pageHidden)이 바뀌면 바로 숨김/복구 */
       setPrefs(next) {
         const pageChanged = "pageHidden" in next && next.pageHidden !== prefs.pageHidden;
+        const perfChanged = "perf" in next && JSON.stringify(next.perf) !== JSON.stringify(prefs.perf);
         Object.assign(prefs, next);
         if (pageChanged) hooks.syncPageHidden?.();
+        if (perfChanged) hooks.syncPerf?.();
         if ("extra" in next) {
           if (next.extra?.enabled && !extraLoaded) void loadExtra();
           else if (!next.extra?.enabled && extraLoaded) restoreBase();
@@ -4982,6 +5283,9 @@
   var base = new URL("./", document.currentScript.src).href;
   var pet = window.__dscPetMode ? window.dscPet ?? null : null;
   Promise.resolve(pet?.config?.()).catch(() => null).then((boot) => {
-    createCharacter({ base, life: createLifetime(), pet, prefs: boot?.avatar ? { avatar: boot.avatar } : {} });
+    const prefs = {};
+    if (boot?.avatar) prefs.avatar = boot.avatar;
+    if (boot?.perf) prefs.perf = boot.perf;
+    createCharacter({ base, life: createLifetime(), pet, prefs });
   });
 })();
