@@ -68,14 +68,16 @@ export const PERF_ECO_PRESET = {
   perfMutterIdleMinutes: 5,
 }
 
-// 네이티브 사이드카 엔진 선택 모드 (M1: 기본 off = 기존 legacy 엔진 유지, on = 실험적 Rust 엔진 + 실패 시 자동 폴백)
+// 네이티브 사이드카 엔진 선택 모드 (Option 1: 기본 auto = Windows x64 Rust 네이티브·macOS 기존 엔진, on = Rust 네이티브 + 자동 폴백, off = 기존 엔진 고정)
 export const NATIVE_MODES = [
-  { key: 'off', ko: '끄기 (기본 · 기존 엔진)', en: 'Off (default · legacy engine)' },
-  { key: 'on', ko: '켜기 (실험 · Rust 네이티브 엔진, 실패 시 자동 폴백)', en: 'On (experimental · Rust native engine, auto-fallback)' },
+  { key: 'auto', ko: '자동 (기본 · Windows Rust 네이티브, macOS 기존 엔진)', en: 'Auto (default · Rust native on Windows, legacy on macOS)' },
+  { key: 'on', ko: '켜기 (Rust 네이티브 · 실패 시 자동 폴백)', en: 'On (Rust native · auto-fallback on failure)' },
+  { key: 'off', ko: '끄기 (기존 엔진 고정)', en: 'Off (legacy engine only)' },
 ]
 
-// 네이티브 사이드카 기본값 (M1: 첫 릴리즈는 모두 off)
+// 네이티브 사이드카 기본값 (Windows x64는 auto로 Rust 네이티브 기본 활성, macOS는 nativeMacosTest=false로 기존 엔진 기본 유지)
 export const NATIVE_DEFAULTS = {
-  nativeMutter: 'off',
-  nativePet: 'off',
+  nativeMutter: 'auto',
+  nativePet: 'auto',
+  nativeMacosTest: false,
 }

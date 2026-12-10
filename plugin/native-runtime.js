@@ -655,7 +655,7 @@ function makeProgress(done, total) {
  * @param {NativeManifest} [options.manifest]
  * @param {typeof fetch} [options.fetchImpl]
  * @param {(message: string) => void} [options.log]
- * @param {boolean} [options.macVerified]
+ * @param {boolean | (() => boolean)} [options.macVerified]
  * @param {number} [options.lockTimeoutMs]
  * @param {number} [options.lockStaleMs]
  * @param {number} [options.lockPollMs]
@@ -675,6 +675,19 @@ export function createNativeRuntime({
   const failedPath = join(baseDir, 'failed-versions.json')
 
   /**
+   * 현재 시점의 macOS 네이티브 허용 여부 평가 (동적 boolean 콜백 + 호출별 override 지원)
+   * @param {{ allowUnverifiedMacos?: boolean }} [opts]
+   * @returns {boolean}
+   */
+  const isMacAllowed = (opts) => {
+    if (opts?.allowUnverifiedMacos === true) return true
+    if (typeof macVerified === 'function') {
+      try { return macVerified() === true } catch { return false }
+    }
+    return macVerified === true
+  }
+
+  /**
    * 구성요소별 런타임 내부 진행 상태 (다운로드 중·최근 오류 추적)
    * @type {Record<NativeComponent, { phase: ComponentPhase, done: number, total: number, reason: string | null }>}
    */
@@ -686,10 +699,10 @@ export function createNativeRuntime({
   /** @type {Map<NativeComponent, Promise<EnsureResult>>} */
   const inFlight = new Map()
 
-  /** @param {NativeComponent} component @param {string} [version] */
-  const effectiveVersionOf = (component, version) => {
+  /** @param {NativeComponent} component @param {string} [version] @param {{ allowUnverifiedMacos?: boolean }} [opts] */
+  const effectiveVersionOf = (component, version, opts) => {
     if (typeof version === 'string' && version.trim()) return version.trim()
-    const resolved = resolvePlatformTarget(manifest, component, platform, arch, macVerified)
+    const resolved = resolvePlatformTarget(manifest, component, platform, arch, isMacAllowed(opts))
     return resolved.version ?? ''
   }
 
@@ -748,26 +761,49 @@ export function createNativeRuntime({
    */
   const clearFailure = (component, version) => {
     assertComponent(component)
-    const store = readFailureStore(failedPath)
-    if (version === undefined) {
-      store[component] = {}
-    } else {
-      delete store[component][version]
+    if (existsSync(failedPath)) {
+      const store = readFailureStore(failedPath)
+      if (version === undefined) {
+        store[component] = {}
+      } else {
+        delete store[component][version]
+      }
+      writeFailureStore(failedPath, store)
     }
-    writeFailureStore(failedPath, store)
-    if (liveState[component].phase === 'failed') {
+    if (liveState[component].phase === 'failed' || liveState[component].phase === 'error') {
       liveState[component] = { phase: 'idle', done: 0, total: 0, reason: null }
+    }
+  }
+
+  /**
+   * 하나 또는 모든 구성요소의 영구 실패 기록(failed-versions.json)을 초기화한다.
+   * macOS 사용자가 옵트인 테스트 버튼을 명시적으로 켤 때 이전 실패 스탬프에 막히지 않도록 재시도를 허용한다.
+   * @param {NativeComponent} [component] 생략하면 helper·pet 모두 초기화
+   */
+  const clearFailures = (component) => {
+    if (component !== undefined) {
+      clearFailure(component)
+      return
+    }
+    if (existsSync(failedPath)) {
+      writeFailureStore(failedPath, emptyFailureStore())
+    }
+    for (const comp of COMPONENTS) {
+      if (liveState[comp].phase === 'failed' || liveState[comp].phase === 'error') {
+        liveState[comp] = { phase: 'idle', done: 0, total: 0, reason: null }
+      }
     }
   }
 
   /**
    * 네트워크 요청 없이 현재 구성요소의 지원 여부·실패 기록·설치 상태를 확인한다.
    * @param {NativeComponent} component
+   * @param {{ allowUnverifiedMacos?: boolean }} [opts]
    * @returns {CheckResult}
    */
-  const check = (component) => {
+  const check = (component, opts) => {
     assertComponent(component)
-    const resolved = resolvePlatformTarget(manifest, component, platform, arch, macVerified)
+    const resolved = resolvePlatformTarget(manifest, component, platform, arch, isMacAllowed(opts))
     if (!resolved.ok) {
       return {
         ok: false,
@@ -880,15 +916,16 @@ export function createNativeRuntime({
    * 온디맨드 설치: 지원 플랫폼·실패 기록 확인 → 락 획득 → 재확인 → 다운로드·SHA-256 검증 → 안전 추출 → chmod → 원자적 rename.
    * 미지원 플랫폼·macOS 미검증·미설정 매니페스트·실패 버전은 예외 대신 `{ ok: false, reason }`을 반환한다.
    * @param {NativeComponent} component
+   * @param {{ allowUnverifiedMacos?: boolean }} [opts]
    * @returns {Promise<EnsureResult>}
    */
-  const ensure = (component) => {
+  const ensure = (component, opts) => {
     assertComponent(component)
     const existing = inFlight.get(component)
     if (existing) return existing
 
     const task = (async () => {
-      const preflight = check(component)
+      const preflight = check(component, opts)
       if (!preflight.ok) {
         return /** @type {EnsureResult} */ ({
           ok: false,
@@ -914,7 +951,7 @@ export function createNativeRuntime({
         })
       }
 
-      const resolved = resolvePlatformTarget(manifest, component, platform, arch, macVerified)
+      const resolved = resolvePlatformTarget(manifest, component, platform, arch, isMacAllowed(opts))
       if (!resolved.ok) {
         return /** @type {EnsureResult} */ ({
           ok: false,
@@ -1072,11 +1109,12 @@ export function createNativeRuntime({
   /**
    * 단일 구성요소의 /deepseek-harness-kr/status 용 상태 스냅샷 생성
    * @param {NativeComponent} component
+   * @param {{ allowUnverifiedMacos?: boolean }} [opts]
    * @returns {ComponentStatus}
    */
-  const componentStatus = (component) => {
+  const componentStatus = (component, opts) => {
     const live = liveState[component]
-    const resolved = resolvePlatformTarget(manifest, component, platform, arch, macVerified)
+    const resolved = resolvePlatformTarget(manifest, component, platform, arch, isMacAllowed(opts))
     const version = resolved.version
     const protocol = resolved.protocol
 
@@ -1090,6 +1128,20 @@ export function createNativeRuntime({
         ready: false,
         failed: false,
         reason: null,
+        executable: null,
+      }
+    }
+
+    if (!resolved.ok) {
+      return {
+        component,
+        version,
+        protocol,
+        phase: 'unavailable',
+        progress: makeProgress(0, 0),
+        ready: false,
+        failed: false,
+        reason: resolved.reason,
         executable: null,
       }
     }
@@ -1108,20 +1160,6 @@ export function createNativeRuntime({
           reason: failure.reason,
           executable: null,
         }
-      }
-    }
-
-    if (!resolved.ok) {
-      return {
-        component,
-        version,
-        protocol,
-        phase: 'unavailable',
-        progress: makeProgress(0, 0),
-        ready: false,
-        failed: false,
-        reason: resolved.reason,
-        executable: null,
       }
     }
 
@@ -1175,6 +1213,8 @@ export function createNativeRuntime({
   }
 
   return {
+    platform,
+    arch,
     baseDir,
     check,
     ensure,
@@ -1182,13 +1222,17 @@ export function createNativeRuntime({
     isFailed,
     getFailure,
     clearFailure,
-    /** /deepseek-harness-kr/status 노출용 전체 상태 스냅샷 */
-    status() {
+    clearFailures,
+    /**
+     * /deepseek-harness-kr/status 노출용 전체 상태 스냅샷
+     * @param {{ allowUnverifiedMacos?: boolean }} [opts]
+     */
+    status(opts) {
       return {
         platform: `${platform}-${arch}`,
-        macVerified: macVerified === true,
-        helper: componentStatus('helper'),
-        pet: componentStatus('pet'),
+        macVerified: isMacAllowed(opts),
+        helper: componentStatus('helper', opts),
+        pet: componentStatus('pet', opts),
       }
     },
     /** 현재 로드된 매니페스트 복사본 */

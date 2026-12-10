@@ -1175,3 +1175,128 @@ test('voice helpers: JSON objects only, attach signature, and a key store that n
   keys.detach()
   assert.equal(keys.getSnapshot().available, false)
 })
+
+test('Option 1 설정 화면: 3모드(auto 기본) 선택 UI, 비-macOS 숨김, macOS 옵트인 테스트 버튼 표시·원자적 토글', async () => {
+  // 1) Windows(비-macOS): 기본 auto 3옵션 표시, macOS 테스트 버튼은 숨김
+  {
+    const h = clientHarness({ character: false, theme: false, translation: false })
+    try {
+      Object.defineProperty(h.dom.window.navigator, 'platform', { value: 'Win32', configurable: true })
+      const ctx = h.ctx(); h.client.apply(ctx)
+      const { nativeMutterModeOf, nativePetModeOf } = h.client.internals
+      assert.equal(nativeMutterModeOf(undefined), 'auto')
+      assert.equal(nativeMutterModeOf('invalid'), 'auto')
+      assert.equal(nativeMutterModeOf('on'), 'on')
+      assert.equal(nativeMutterModeOf('off'), 'off')
+      assert.equal(nativePetModeOf(undefined), 'auto')
+      assert.equal(nativePetModeOf('on'), 'on')
+      assert.equal(nativePetModeOf('off'), 'off')
+
+      const Page = h.pages.get(packageName + '#deepseek-harness-kr')
+      const html = renderToStaticMarkup(React.createElement(Page, { view: 'page' }))
+      assert.match(html, /aria-label="Korean mutters runtime engine"/)
+      assert.match(html, /aria-label="Outside pet native engine"/)
+      assert.match(html, /<option value="auto" selected="">Auto \(default · Rust native on Windows, legacy on macOS\)<\/option>/)
+      assert.match(html, /<option value="on">On \(Rust native · auto-fallback on failure\)<\/option>/)
+      assert.match(html, /<option value="off">Off \(legacy engine only\)<\/option>/)
+      assert.doesNotMatch(html, /Enable macOS native test/)
+      assert.doesNotMatch(html, /Restore macOS legacy default/)
+      ctx.dispose()
+    } finally { h.dom.window.close() }
+  }
+
+  // 2) macOS(영어·한국어): nativeMacosTest=false면 켜기 버튼+경고 표시, true면 되돌리기 버튼 표시 + 클릭 시 원자적 changeMany 저장
+  {
+    const h = clientHarness({ character: false, theme: false, translation: false, nativeMacosTest: false })
+    const prevWindow = globalThis.window
+    const prevDocument = globalThis.document
+    const prevNavigator = globalThis.navigator
+    const prevHTMLElement = globalThis.HTMLElement
+    try {
+      Object.defineProperty(h.dom.window.navigator, 'platform', { value: 'MacIntel', configurable: true })
+      h.dom.window.fetch = async () => ({ ok: false, status: 404, json: async () => ({}) })
+      const ctx = h.ctx()
+      // useSyncExternalStore는 getSnapshot 참조 동일성이 필요하므로 locale 스냅샷을 캐시한다
+      const rawGetLocale = ctx.locale.getLocale
+      let cachedLocaleKey = ''
+      let cachedLocaleSnap = null
+      ctx.locale.getLocale = () => {
+        const snap = rawGetLocale()
+        const key = snap.active + ':' + snap.locales.map((l) => l.id).join(',')
+        if (key !== cachedLocaleKey) { cachedLocaleKey = key; cachedLocaleSnap = snap }
+        return cachedLocaleSnap
+      }
+      h.client.apply(ctx)
+      const Page = h.pages.get(packageName + '#deepseek-harness-kr')
+
+      // 영어 SSR 확인
+      const enOffHtml = renderToStaticMarkup(React.createElement(Page, { view: 'page' }))
+      assert.match(enOffHtml, /aria-label="macOS native test"/)
+      assert.match(enOffHtml, /Enable macOS native test \(unverified · experimental\)/)
+      assert.match(enOffHtml, /have not yet been verified on real macOS hardware/)
+      assert.doesNotMatch(enOffHtml, /Restore macOS legacy default/)
+
+      // 한국어 SSR 확인
+      ctx.locale.setLocale('ko')
+      const koOffHtml = renderToStaticMarkup(React.createElement(Page, { view: 'page' }))
+      assert.match(koOffHtml, /macOS 네이티브 테스트 켜기 \(미검증 · 실험\)/)
+      assert.match(koOffHtml, /실기 macOS 하드웨어에서는 아직 검증되지 않았습니다/)
+
+      // 실제 React DOM 마운트 후 버튼 클릭으로 원자적 mutate 확인
+      const { createRoot } = await import('react-dom/client')
+      globalThis.window = h.dom.window
+      globalThis.document = h.dom.window.document
+      Object.defineProperty(globalThis, 'navigator', { value: h.dom.window.navigator, configurable: true })
+      globalThis.HTMLElement = h.dom.window.HTMLElement
+      const container = h.dom.window.document.createElement('div')
+      h.dom.window.document.body.append(container)
+      const root = createRoot(container)
+      try {
+        root.render(React.createElement(Page, { view: 'page' }))
+        await settle(); await settle()
+        const enableBtn = [...container.querySelectorAll('button')].find((b) => b.textContent.includes('macOS 네이티브 테스트 켜기'))
+        assert.ok(enableBtn, 'macOS 네이티브 테스트 켜기 버튼이 렌더링돼야 한다')
+        enableBtn.click()
+        await settle(); await settle()
+        assert.deepEqual(structuredClone(h.mutations.slice(-3)), [
+          { op: 'set', path: ['nativeMacosTest'], value: true },
+          { op: 'set', path: ['nativeMutter'], value: 'on' },
+          { op: 'set', path: ['nativePet'], value: 'on' },
+        ])
+        assert.equal(h.form.getSnapshot().value.nativeMacosTest, true)
+        assert.equal(h.form.getSnapshot().value.nativeMutter, 'on')
+        assert.equal(h.form.getSnapshot().value.nativePet, 'on')
+
+        // 이제 버튼이 'macOS 기본 엔진으로 되돌리기'로 바뀌고 클릭 시 auto/false로 원자적 복원
+        const restoreBtn = [...container.querySelectorAll('button')].find((b) => b.textContent.includes('macOS 기본 엔진으로 되돌리기'))
+        assert.ok(restoreBtn, 'macOS 기본 엔진으로 되돌리기 버튼이 렌더링돼야 한다')
+        restoreBtn.click()
+        await settle(); await settle()
+        assert.deepEqual(structuredClone(h.mutations.slice(-3)), [
+          { op: 'set', path: ['nativeMacosTest'], value: false },
+          { op: 'set', path: ['nativeMutter'], value: 'auto' },
+          { op: 'set', path: ['nativePet'], value: 'auto' },
+        ])
+        assert.equal(h.form.getSnapshot().value.nativeMacosTest, false)
+        assert.equal(h.form.getSnapshot().value.nativeMutter, 'auto')
+        assert.equal(h.form.getSnapshot().value.nativePet, 'auto')
+      } finally {
+        root.unmount()
+      }
+
+      // 비-macOS 플랫폼이라도 nativeMacosTest=true면 되돌리기 버튼이 표시된다
+      Object.defineProperty(h.dom.window.navigator, 'platform', { value: 'Win32', configurable: true })
+      ctx.locale.setLocale('en')
+      h.form.update({ ...h.form.getSnapshot().value, nativeMacosTest: true })
+      const winRestoreHtml = renderToStaticMarkup(React.createElement(Page, { view: 'page' }))
+      assert.match(winRestoreHtml, /Restore macOS legacy default/)
+      ctx.dispose()
+    } finally {
+      globalThis.window = prevWindow
+      globalThis.document = prevDocument
+      Object.defineProperty(globalThis, 'navigator', { value: prevNavigator, configurable: true })
+      globalThis.HTMLElement = prevHTMLElement
+      h.dom.window.close()
+    }
+  }
+})

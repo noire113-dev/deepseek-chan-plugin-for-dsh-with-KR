@@ -9,7 +9,7 @@ import { pathToFileURL } from 'node:url'
 import { createMutterWorker, classifyNativeExit, formatNativeMutter } from '../mutter-worker.js'
 import { MUTTER_KO_PATH } from '../mutter-ko.js'
 import { createNativeRuntime } from '../native-runtime.js'
-import { apply as hostApply, Config, readLive, STATUS_PATH } from '../host.js'
+import { apply as hostApply, Config, isNativeModeEffective, normalizeNativeMode, readLive, STATUS_PATH } from '../host.js'
 import { NATIVE_DEFAULTS, NATIVE_MODES, PERF_DEFAULTS } from '../../shared/settings.js'
 
 const REAL_DSC_HELPER = 'D:\\t-helper\\release\\dsc-helper.exe'
@@ -99,17 +99,43 @@ function makeMockSpawn(scriptPath, mode = 'ok') {
   })
 }
 
-test('host.js Config와 shared/settings.js: nativeMutter 기본값은 off이고 volatile이며 PERF_DEFAULTS를 건드리지 않는다', () => {
-  assert.deepEqual(NATIVE_MODES.map((m) => m.key), ['off', 'on'])
-  assert.equal(NATIVE_DEFAULTS.nativeMutter, 'off')
+test('host.js Config와 shared/settings.js: Option 1 기본값(auto / nativeMacosTest=false)과 플랫폼별 유효 판정', () => {
+  assert.deepEqual(NATIVE_MODES.map((m) => m.key), ['auto', 'on', 'off'])
+  assert.equal(NATIVE_DEFAULTS.nativeMutter, 'auto')
+  assert.equal(NATIVE_DEFAULTS.nativeMacosTest, false)
   assert.equal('nativeMutter' in PERF_DEFAULTS, false)
+  assert.equal('nativeMacosTest' in PERF_DEFAULTS, false)
 
   const defaults = Config({})
   assert.equal(typeof defaults.nativeMutter?.get, 'function')
-  assert.equal(readLive(defaults.nativeMutter), 'off')
+  assert.equal(typeof defaults.nativeMacosTest?.get, 'function')
+  assert.equal(readLive(defaults.nativeMutter), 'auto')
+  assert.equal(readLive(defaults.nativeMacosTest), false)
 
-  const enabled = Config({ nativeMutter: 'on' })
-  assert.equal(readLive(enabled.nativeMutter), 'on')
+  assert.equal(readLive(Config({ nativeMutter: 'on' }).nativeMutter), 'on')
+  assert.equal(readLive(Config({ nativeMutter: 'off' }).nativeMutter), 'off')
+  assert.equal(readLive(Config({ nativeMacosTest: true }).nativeMacosTest), true)
+
+  assert.equal(normalizeNativeMode(undefined), 'auto')
+  assert.equal(normalizeNativeMode('invalid'), 'auto')
+  assert.equal(normalizeNativeMode('on'), 'on')
+  assert.equal(normalizeNativeMode('off'), 'off')
+
+  // Windows x64: auto/on 활성, off 비활성
+  assert.equal(isNativeModeEffective('auto', 'win32', 'x64', false), true)
+  assert.equal(isNativeModeEffective('on', 'win32', 'x64', false), true)
+  assert.equal(isNativeModeEffective('off', 'win32', 'x64', false), false)
+  // macOS (arm64/x64): nativeMacosTest=false면 auto·on 모두 비활성, true면 auto·on 활성(off는 비활성)
+  for (const arch of ['arm64', 'x64']) {
+    assert.equal(isNativeModeEffective('auto', 'darwin', arch, false), false)
+    assert.equal(isNativeModeEffective('on', 'darwin', arch, false), false)
+    assert.equal(isNativeModeEffective('auto', 'darwin', arch, true), true)
+    assert.equal(isNativeModeEffective('on', 'darwin', arch, true), true)
+    assert.equal(isNativeModeEffective('off', 'darwin', arch, true), false)
+  }
+  // 미지원 플랫폼: 항상 false
+  assert.equal(isNativeModeEffective('auto', 'win32', 'arm64', true), false)
+  assert.equal(isNativeModeEffective('on', 'linux', 'x64', true), false)
 })
 
 test('formatNativeMutter와 classifyNativeExit: mutter-ko 정리 규칙과 불법 명령어 분류가 일치한다', () => {
@@ -401,7 +427,11 @@ test('host.js 연동: 기동 시 네이티브 다운로드 금지, /status 노�
       )
       assert.equal(statusCode, 200)
       const payload = JSON.parse(statusBody)
+      assert.equal(payload.platform, 'darwin')
+      assert.equal(payload.arch, 'arm64')
+      assert.equal(payload.nativeMacosTest, false)
       assert.equal(payload.mutterKo.native.mode, 'on')
+      assert.equal(payload.mutterKo.native.effective, false)
       assert.equal(payload.mutterKo.native.reason, 'macos-unverified')
       assert.equal(payload.mutterKo.native.phase, 'unavailable')
       assert.equal(payload.native.macVerified, false)
@@ -409,6 +439,206 @@ test('host.js 연동: 기동 시 네이티브 다운로드 금지, /status 노�
       assert.equal(ensureCalls, 0)
     } finally {
       for (const dispose of disposers) dispose?.()
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true })
+  }
+})
+
+test('host.js Option 1: win32-x64 기본 auto는 warm 시 ensure(helper) 호출, off는 미호출, macOS nativeMacosTest false→true 전환 시 실패 초기화 후 활성', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'dsc-host-opt1-mutter-'))
+  try {
+    const manifest = {
+      protocol: 1,
+      repo: 'noire113-dev/deepseek-chan-plugin-for-dsh-with-KR',
+      helper: {
+        protocol: 1,
+        version: '0.11.1',
+        targets: {
+          'win32-x64': {
+            url: 'https://example.invalid/dsc-helper-win32-x64.tgz',
+            sha256: 'b'.repeat(64),
+            binary: 'dsc-helper.exe',
+          },
+          'darwin-universal': {
+            url: 'https://example.invalid/dsc-helper-darwin-universal.tgz',
+            sha256: 'd'.repeat(64),
+            binary: 'dsc-helper',
+          },
+        },
+      },
+      pet: { protocol: 1, version: '0.11.2', targets: {} },
+    }
+    const stubMutterRuntime = {
+      prepare: async () => { throw new Error('stub-prepare-skipped') },
+      engineEntry: async () => '',
+      loadEngine: async () => ({}),
+      status: () => ({ phase: 'idle', done: 0, total: 0, problem: null }),
+      ready: () => false,
+    }
+    const { EventEmitter } = await import('node:events')
+    const sendWarm = async (handler) => {
+      const req = Object.assign(new EventEmitter(), { method: 'POST', headers: {} })
+      let code = 0
+      const res = {
+        headersSent: false,
+        destroyed: false,
+        writableEnded: false,
+        on() {},
+        writeHead(status) { code = status; this.headersSent = true },
+        end() { this.writableEnded = true },
+      }
+      const pending = handler(req, res)
+      req.emit('data', Buffer.from('{"warm":true}'))
+      req.emit('end')
+      await pending
+      return code
+    }
+    const readStatus = async (handler) => {
+      let body = ''
+      await handler({ method: 'GET' }, { writeHead() {}, end(b = '') { body = b } })
+      return JSON.parse(body)
+    }
+
+    // 1) win32-x64 기본값(auto): 기동 시 0회, warm 시 1회; off로 바꾸면 warm에도 0회
+    {
+      let ensureCalls = 0
+      const winRt = createNativeRuntime({ platform: 'win32', arch: 'x64', baseDir: join(dir, 'win'), manifest })
+      winRt.ensure = async () => { ensureCalls++; return { ok: false, ready: false, reason: 'unconfigured', version: '0.11.1', protocol: 1 } }
+      let mode = 'auto'
+      const cfg = {
+        mutterKo: { get: () => true },
+        mutterKoModel: { get: () => '' },
+        nativeMutter: { get: () => mode },
+        nativePet: { get: () => 'auto' },
+        nativeMacosTest: { get: () => false },
+      }
+      const routes = new Map()
+      const disposers = []
+      hostApply(
+        {
+          effect(fn) { disposers.push(fn()) },
+          webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } },
+          connection: { requestRejection: () => undefined },
+        },
+        cfg,
+        { applyIcon: async () => ({}), nativeRuntime: winRt, mutterRuntime: stubMutterRuntime },
+      )
+      try {
+        assert.equal(ensureCalls, 0)
+        const stAuto = await readStatus(routes.get(STATUS_PATH).handler)
+        assert.equal(stAuto.platform, 'win32')
+        assert.equal(stAuto.arch, 'x64')
+        assert.equal(stAuto.mutterKo.native.mode, 'auto')
+        assert.equal(stAuto.mutterKo.native.effective, true)
+        assert.equal(await sendWarm(routes.get(MUTTER_KO_PATH).handler), 202)
+        assert.equal(ensureCalls, 1)
+
+        mode = 'off'
+        assert.equal((await readStatus(routes.get(STATUS_PATH).handler)).mutterKo.native.effective, false)
+        assert.equal(await sendWarm(routes.get(MUTTER_KO_PATH).handler), 202)
+        assert.equal(ensureCalls, 1, 'off 모드에서는 ensure가 더 이상 불리면 안 된다')
+      } finally {
+        for (const d of disposers) d?.()
+      }
+    }
+
+    // 2) darwin-arm64: 기본 auto+nativeMacosTest=false는 0회, false→true 전환 시 실패 기록 자동 초기화 후 warm에서 ensure 호출
+    {
+      let ensureCalls = 0
+      let macosTest = false
+      let mode = 'auto'
+      const macRt = createNativeRuntime({
+        platform: 'darwin',
+        arch: 'arm64',
+        baseDir: join(dir, 'mac'),
+        manifest,
+        macVerified: () => macosTest,
+      })
+      // 이전 테스트에서 기록된 실패 스탬프를 미리 심어 둔다
+      macRt.recordFailure('helper', '0.11.1', 'SIGILL')
+      assert.equal(macRt.isFailed('helper', '0.11.1'), true)
+      const origEnsure = macRt.ensure
+      macRt.ensure = async (comp, opts) => {
+        ensureCalls++
+        // 실제 HTTP 호출 대신 opts가 제대로 전달되었는지 검증
+        assert.equal(opts?.allowUnverifiedMacos, true)
+        return { ok: false, ready: false, reason: 'unconfigured', version: '0.11.1', protocol: 1 }
+      }
+      void origEnsure
+
+      const cfg = {
+        mutterKo: { get: () => true },
+        mutterKoModel: { get: () => '' },
+        nativeMutter: { get: () => mode },
+        nativePet: { get: () => 'auto' },
+        nativeMacosTest: { get: () => macosTest },
+      }
+      const routes = new Map()
+      const disposers = []
+      hostApply(
+        {
+          effect(fn) { disposers.push(fn()) },
+          webServer: { register(route) { routes.set(route.path, route); return () => routes.delete(route.path) } },
+          connection: { requestRejection: () => undefined },
+        },
+        cfg,
+        { applyIcon: async () => ({}), nativeRuntime: macRt, mutterRuntime: stubMutterRuntime },
+      )
+      try {
+        // nativeMacosTest=false일 때는 auto든 on이든 다운로드 0회
+        assert.equal(await sendWarm(routes.get(MUTTER_KO_PATH).handler), 202)
+        assert.equal(ensureCalls, 0)
+        const stBefore = await readStatus(routes.get(STATUS_PATH).handler)
+        assert.equal(stBefore.nativeMacosTest, false)
+        assert.equal(stBefore.mutterKo.native.effective, false)
+        assert.equal(stBefore.mutterKo.native.reason, 'macos-unverified')
+        assert.equal(macRt.isFailed('helper', '0.11.1'), true, '옵트인 전에는 기존 실패 스탬프를 건드리지 않는다')
+
+        // 사용자가 macOS 네이티브 테스트 버튼을 켜는 순간 (false → true + on)
+        macosTest = true
+        mode = 'on'
+        const stAfter = await readStatus(routes.get(STATUS_PATH).handler)
+        assert.equal(stAfter.nativeMacosTest, true)
+        assert.equal(stAfter.native.macVerified, true)
+        assert.equal(stAfter.mutterKo.native.effective, true)
+        assert.equal(stAfter.mutterKo.native.phase, 'idle')
+        assert.equal(macRt.isFailed('helper', '0.11.1'), false, 'false→true 전환 시 clearFailures()가 자동 호출돼야 한다')
+
+        assert.equal(await sendWarm(routes.get(MUTTER_KO_PATH).handler), 202)
+        assert.equal(ensureCalls, 1)
+      } finally {
+        for (const d of disposers) d?.()
+      }
+
+      // 3) 이미 nativeMacosTest=true 상태로 재기동하면 failed-versions.json을 지우지 않아 크래시 루프를 막는다
+      macRt.recordFailure('helper', '0.11.1', 'SIGILL')
+      assert.equal(macRt.isFailed('helper', '0.11.1'), true)
+      const disposersRestart = []
+      const routesRestart = new Map()
+      hostApply(
+        {
+          effect(fn) { disposersRestart.push(fn()) },
+          webServer: { register(route) { routesRestart.set(route.path, route); return () => routesRestart.delete(route.path) } },
+          connection: { requestRejection: () => undefined },
+        },
+        {
+          mutterKo: { get: () => true },
+          mutterKoModel: { get: () => '' },
+          nativeMutter: { get: () => 'on' },
+          nativePet: { get: () => 'on' },
+          nativeMacosTest: { get: () => true },
+        },
+        { applyIcon: async () => ({}), nativeRuntime: macRt, mutterRuntime: stubMutterRuntime },
+      )
+      try {
+        const stRestart = await readStatus(routesRestart.get(STATUS_PATH).handler)
+        assert.equal(stRestart.nativeMacosTest, true)
+        assert.equal(stRestart.mutterKo.native.phase, 'failed')
+        assert.equal(macRt.isFailed('helper', '0.11.1'), true, '이미 true 상태로 재기동할 때는 실패 기록을 지우면 안 된다')
+      } finally {
+        for (const d of disposersRestart) d?.()
+      }
     }
   } finally {
     await rm(dir, { recursive: true, force: true })

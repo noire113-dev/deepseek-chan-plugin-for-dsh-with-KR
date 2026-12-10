@@ -79,12 +79,14 @@ var PERF_ECO_PRESET = {
   perfMutterIdleMinutes: 5
 };
 var NATIVE_MODES = [
-  { key: "off", ko: "끄기 (기본 · 기존 엔진)", en: "Off (default · legacy engine)" },
-  { key: "on", ko: "켜기 (실험 · Rust 네이티브 엔진, 실패 시 자동 폴백)", en: "On (experimental · Rust native engine, auto-fallback)" }
+  { key: "auto", ko: "자동 (기본 · Windows Rust 네이티브, macOS 기존 엔진)", en: "Auto (default · Rust native on Windows, legacy on macOS)" },
+  { key: "on", ko: "켜기 (Rust 네이티브 · 실패 시 자동 폴백)", en: "On (Rust native · auto-fallback on failure)" },
+  { key: "off", ko: "끄기 (기존 엔진 고정)", en: "Off (legacy engine only)" }
 ];
 var NATIVE_DEFAULTS = {
-  nativeMutter: "off",
-  nativePet: "off"
+  nativeMutter: "auto",
+  nativePet: "auto",
+  nativeMacosTest: false
 };
 // Annotate the CommonJS export names for ESM import in node:
 0 && (module.exports = {

@@ -27,6 +27,7 @@ interface PluginSettings {
   mutterKoModel?: string
   nativeMutter?: string
   nativePet?: string
+  nativeMacosTest?: boolean
   authCookieShort?: boolean
   idleSleep?: boolean
   idleSleepMinutes?: number | string
@@ -106,8 +107,8 @@ const idleMinutes = (value: number | string | undefined) => inRange(value, 0, 60
 const perfTextureQualityOf = (value: unknown) => (value === 'balanced' || value === 'eco' ? value : 'original') as 'original' | 'balanced' | 'eco'
 const perfRenderScaleOf = (value: unknown) => (value === 'balanced' || value === 'eco' ? value : 'sharp') as 'sharp' | 'balanced' | 'eco'
 const perfFpsModeOf = (value: unknown) => (value === 'adaptive' || value === 'eco30' ? value : 'unlimited') as 'unlimited' | 'adaptive' | 'eco30'
-const nativeMutterModeOf = (value: unknown) => (value === 'on' ? 'on' : 'off') as 'off' | 'on'
-const nativePetModeOf = (value: unknown) => (value === 'on' ? 'on' : 'off') as 'off' | 'on'
+const nativeMutterModeOf = (value: unknown) => (value === 'on' || value === 'off' ? value : 'auto') as 'auto' | 'on' | 'off'
+const nativePetModeOf = (value: unknown) => (value === 'on' || value === 'off' ? value : 'auto') as 'auto' | 'on' | 'off'
 // ---------- 단축키 ----------
 // 설정 칸을 눌러 원하는 키 조합을 그대로 눌러 등록하고, 실제 입력도 같은 규칙으로 해석한다.
 const SHORTCUT_HINT_ID = 'deepseek-harness-kr-shortcut-hint'
@@ -1014,6 +1015,10 @@ function settingsPage(ctx: DshContext, form: ConfigForm<PluginSettings>, updater
     const canvasToggle = state.value?.canvasToggle === true
     const canvasKeyValue = state.value?.canvasToggleKey ?? 'Ctrl+Shift+H'
     const dragKey = state.value?.dragKey ?? ''
+    const nativeMutterMode = nativeMutterModeOf(state.value?.nativeMutter)
+    const nativePetMode = nativePetModeOf(state.value?.nativePet)
+    const macosTestOn = state.value?.nativeMacosTest === true
+    const showMacosTest = isMacPlatform() || macosTestOn
     return React.createElement('div', { style: { display: 'grid', gap: 16 } },
       ...fields.map(([field, label]) => React.createElement('label', { key: field, style: row },
         React.createElement('span', null, label),
@@ -1034,23 +1039,23 @@ function settingsPage(ctx: DshContext, form: ConfigForm<PluginSettings>, updater
         React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
           ? '작업 중 영어 추론 혼잣말을 이 PC의 CPU에서 도는 작은 모델(Kanana 1.5 2.1B)로 한국어로 바꿉니다. 처음 켜면 엔진과 모델(약 1.6GB)을 자동으로 받고, 켜 두는 동안 메모리를 약 2GB 씁니다. 준비 중이거나 4초 안에 답이 없으면 영어로 중얼거립니다.'
           : 'Turns English reasoning mutters into Korean with a small model (Kanana 1.5 2.1B) on this PC\'s CPU. The first time it is turned on, the engine and model (about 1.6 GB) download automatically; it uses about 2 GB of memory while on. Falls back to English while preparing or if slower than 4 seconds.'),
-        React.createElement(MutterStatus, { ko, on: state.value?.mutterKo === true, nativeOn: nativeMutterModeOf(state.value?.nativeMutter) === 'on' }),
+        React.createElement(MutterStatus, { ko, on: state.value?.mutterKo === true, nativeOn: nativeMutterMode !== 'off' }),
         React.createElement('label', { style: row },
           React.createElement('span', null, ko ? '모델 파일 (선택)' : 'Model file (optional)'),
           React.createElement('input', { type: 'text', style: { flex: 1, maxWidth: 360 }, defaultValue: state.value?.mutterKoModel ?? '', placeholder: ko ? '비우면 기본 모델을 받아 씁니다' : 'Empty downloads the default model', disabled: off,
             /** 입력을 마치면 모델 파일 경로 저장 */
             onBlur: (event: React.FocusEvent<HTMLInputElement>) => { if (event.target.value !== (state.value?.mutterKoModel ?? '')) change('mutterKoModel', event.target.value.trim()) } })),
         React.createElement('label', { style: row },
-          React.createElement('span', null, ko ? '실행 엔진 (실험 · Rust 네이티브)' : 'Runtime engine (experimental · native Rust)'),
+          React.createElement('span', null, ko ? '실행 엔진 (Rust 네이티브)' : 'Runtime engine (Rust native)'),
           React.createElement('select', {
             'aria-label': ko ? '한국어 혼잣말 실행 엔진' : 'Korean mutters runtime engine',
-            value: nativeMutterModeOf(state.value?.nativeMutter),
+            value: nativeMutterMode,
             disabled: off,
             onChange: (event: React.ChangeEvent<HTMLSelectElement>) => change('nativeMutter', nativeMutterModeOf(event.target.value)),
           }, ...NATIVE_MODES.map((item) => React.createElement('option', { key: item.key, value: item.key }, ko ? item.ko : item.en)))),
         React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
-          ? '기본값은 끄기(기존 node-llama-cpp)입니다. 켜면 Windows x64에서 실험적 Rust 네이티브 엔진(dsc-helper)을 처음 사용할 때 받아 실행합니다. macOS는 실기 검증 전까지 기존 엔진으로 유지되며, 내려받는 중이거나 오류가 나면 자동으로 기존 엔진으로 폴백합니다.'
-          : 'Defaults to Off (legacy node-llama-cpp). When On, Windows x64 downloads and runs the experimental Rust native engine (dsc-helper) on first use. macOS stays on legacy until verified, and downloads or failures fall back to legacy automatically.')),
+          ? '기본값은 자동(Windows x64는 Rust 네이티브 dsc-helper, macOS는 기존 node-llama-cpp)입니다. 처음 사용할 때 백그라운드에서 받아 SHA-256 검증 후 실행하며, 내려받는 중이거나 오류가 나면 자동으로 기존 엔진으로 폴백합니다.'
+          : 'Defaults to Auto (Rust native dsc-helper on Windows x64, legacy node-llama-cpp on macOS). Downloads on first use with SHA-256 verification and falls back to legacy automatically while downloading or on failure.')),
       React.createElement('section', { 'aria-label': ko ? 'DSH 시작 오류 예방' : 'DSH startup fix', style: { display: 'grid', gap: 10, borderTop: '1px solid rgba(127,127,127,.25)', paddingTop: 14 } },
         React.createElement('label', { style: row },
           React.createElement('strong', null, ko ? '인증 쿠키 3일만 유지' : 'Keep auth cookies for three days'),
@@ -1133,17 +1138,34 @@ function settingsPage(ctx: DshContext, form: ConfigForm<PluginSettings>, updater
           ? '설정한 시간 동안 혼잣말 요청이 없으면 로컬 LLM 워커 프로세스를 내려 약 2GB RAM을 돌려줍니다. 다음 혼잣말 때 자동으로 다시 불러옵니다.'
           : 'Stops the local LLM worker after idle time to reclaim about 2 GB RAM, reloading automatically on the next mutter.'),
         React.createElement('label', { style: row },
-          React.createElement('span', null, ko ? '바깥 펫 창 네이티브 엔진 (Tauri v2 · 실험)' : 'Outside pet native engine (Tauri v2 · experimental)'),
+          React.createElement('span', null, ko ? '바깥 펫 창 네이티브 엔진 (Tauri v2)' : 'Outside pet native engine (Tauri v2)'),
           React.createElement('select', {
             'aria-label': ko ? '바깥 펫 창 네이티브 엔진' : 'Outside pet native engine',
-            value: nativePetModeOf(state.value?.nativePet),
+            value: nativePetMode,
             disabled: off,
             onChange: (event: React.ChangeEvent<HTMLSelectElement>) => change('nativePet', nativePetModeOf(event.target.value)),
           }, ...NATIVE_MODES.map((item) => React.createElement('option', { key: item.key, value: item.key }, ko ? item.ko : item.en)))),
         React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
-          ? '기본값은 끄기(기존 Electron 펫 창)입니다. 켜면 Windows x64에서 실험적 Tauri v2 네이티브 펫(dsc-pet-native)을 처음 열 때 받아 실행합니다. macOS는 실기 검증 전까지 기존 Electron으로 유지되며, 다운로드 중이거나 기동·핸드셰이크에 실패하면 자동으로 Electron으로 폴백합니다.'
-          : 'Defaults to Off (legacy Electron pet window). When On, Windows x64 downloads and runs the experimental Tauri v2 native pet (dsc-pet-native) on first open. macOS stays on Electron until verified, and downloads or startup/handshake failures fall back to Electron automatically.'),
-        React.createElement(PetNativeStatus, { ko, on: nativePetModeOf(state.value?.nativePet) === 'on' })),
+          ? '기본값은 자동(Windows x64는 Tauri v2 dsc-pet-native, macOS는 기존 Electron 펫 창)입니다. 처음 열 때 백그라운드에서 받아 실행하며, 다운로드 중이거나 기동·핸드셰이크에 실패하면 자동으로 Electron으로 폴백합니다.'
+          : 'Defaults to Auto (Tauri v2 dsc-pet-native on Windows x64, legacy Electron pet window on macOS). Downloads on first open and falls back to Electron automatically while downloading or on startup/handshake failure.'),
+        React.createElement(PetNativeStatus, { ko, on: nativePetMode !== 'off' }),
+        showMacosTest ? React.createElement('div', { role: 'group', 'aria-label': ko ? 'macOS 네이티브 테스트' : 'macOS native test', style: groupStyle },
+          React.createElement('span', { style: groupTitleStyle }, ko ? 'macOS 네이티브 테스트 (미검증 · 실험)' : 'macOS native test (unverified · experimental)'),
+          React.createElement('p', { style: { margin: 0, opacity: 0.75 } }, ko
+            ? 'macOS universal 바이너리는 CI 빌드·서명·Rosetta 검사만 마쳤고 실기 macOS 하드웨어에서는 아직 검증되지 않았습니다. 투명 창·클릭스루·혼합 DPI 등에 문제가 생길 수 있으며, 크래시나 오류가 발생하면 자동으로 기존 엔진(Electron · node-llama-cpp)으로 폴백합니다.'
+            : 'macOS universal binaries passed CI build, codesign, and Rosetta checks, but have not yet been verified on real macOS hardware. Transparency, click-through, or mixed-DPI issues may occur; crashes or errors automatically fall back to legacy engines (Electron and node-llama-cpp).'),
+          React.createElement('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+            !macosTestOn
+              ? React.createElement('button', {
+                  type: 'button',
+                  disabled: off,
+                  onClick: () => changeMany([['nativeMacosTest', true], ['nativeMutter', 'on'], ['nativePet', 'on']]),
+                }, ko ? 'macOS 네이티브 테스트 켜기 (미검증 · 실험)' : 'Enable macOS native test (unverified · experimental)')
+              : React.createElement('button', {
+                  type: 'button',
+                  disabled: off,
+                  onClick: () => changeMany([['nativeMacosTest', false], ['nativeMutter', 'auto'], ['nativePet', 'auto']]),
+                }, ko ? 'macOS 기본 엔진으로 되돌리기' : 'Restore macOS legacy default'))) : null),
       React.createElement('section', { 'aria-label': ko ? '3D 모델 (실험)' : '3D model (experimental)', style: { display: 'grid', gap: 10, borderTop: '1px solid rgba(127,127,127,.25)', paddingTop: 14 } },
         React.createElement('strong', null, ko ? '3D 모델 (실험)' : '3D model (experimental)'),
         React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko ? 'avatar.json과 모델 파일이 있는 폴더를 지정하면 캐릭터를 3D로 표시합니다. 바깥 펫 창에도 적용됩니다. 비워 두면 기본 캐릭터를 사용합니다. 화면을 새로 불러오면 적용됩니다.' : 'Set a folder with avatar.json and the model to draw the character in 3D (including the outside pet window). Empty uses the default character. Applies on reload.'),
@@ -1286,7 +1308,7 @@ interface MutterState {
   native?: NativeHelperState
 }
 /**
- * 네이티브 Rust(dsc-helper) 엔진 상태 한 줄 (nativeMutter가 켜져 있을 때만 표시)
+ * 네이티브 Rust(dsc-helper) 엔진 상태 한 줄 (nativeMutter가 'auto' 또는 'on'일 때 표시)
  */
 function nativeMutterStatusText(native: NativeHelperState | null | undefined, ko: boolean) {
   if (!native) return ''
@@ -1387,7 +1409,7 @@ interface PetNativeState {
   reason?: string | null
 }
 /**
- * 네이티브 Tauri v2 펫(dsc-pet-native) 상태 한 줄 (nativePet이 켜져 있을 때만 표시)
+ * 네이티브 Tauri v2 펫(dsc-pet-native) 상태 한 줄 (nativePet이 'auto' 또는 'on'일 때 표시)
  */
 function petNativeStatusText(pet: PetNativeState | null | undefined, ko: boolean) {
   if (!pet) return ''
@@ -1666,6 +1688,6 @@ const links = new WeakMap<DshContext, CharacterLink>()
 export const inject = ['locale', 'theme', 'configForms', 'slots']
 export { apply }
 // 테스트용
-export const internals = { githubSource, compareVersions, createUpdater, createKeyStore, ttsSignature, parseJsonObject, parseShortcut, shortcutFromEvent, shortcutKeyDown, dragKeyDown, matchesShortcut, panelHidesInWindowCharacter, characterPrefs,
+export const internals = { githubSource, compareVersions, createUpdater, createKeyStore, ttsSignature, parseJsonObject, parseShortcut, shortcutFromEvent, shortcutKeyDown, dragKeyDown, matchesShortcut, panelHidesInWindowCharacter, characterPrefs, nativeMutterModeOf, nativePetModeOf, nativeMutterStatusText, petNativeStatusText,
   /** apply(ctx)가 만든 캐릭터 연결 */
   linkOf: (ctx: DshContext) => links.get(ctx) }
