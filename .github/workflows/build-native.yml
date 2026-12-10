@@ -124,6 +124,8 @@ jobs:
     env:
       CMAKE_GENERATOR: Ninja
       GGML_NATIVE: 'OFF'
+      GGML_CCACHE: 'OFF'
+      CCACHE_DISABLE: '1'
       CL: '/utf-8'
       CMAKE_C_FLAGS: '/utf-8'
       CMAKE_CXX_FLAGS: '/utf-8'
@@ -289,7 +291,9 @@ jobs:
       CMAKE_GENERATOR: Ninja
       GGML_NATIVE: 'OFF'
       GGML_METAL: 'OFF'
-      CMAKE_ARGS: '-DGGML_NATIVE=OFF -DGGML_METAL=OFF'
+      GGML_CCACHE: 'OFF'
+      CCACHE_DISABLE: '1'
+      CMAKE_ARGS: '-DGGML_NATIVE=OFF -DGGML_METAL=OFF -DGGML_CCACHE=OFF'
       MACOSX_DEPLOYMENT_TARGET: '12.0'
       COPYFILE_DISABLE: '1'
       CARGO_TERM_COLOR: always
