@@ -1,0 +1,36 @@
+{
+  "protocol": 1,
+  "repo": "noire113-dev/deepseek-chan-plugin-for-dsh-with-KR",
+  "helper": {
+    "protocol": 1,
+    "version": "0.11.1",
+    "targets": {
+      "win32-x64": {
+        "url": "",
+        "sha256": "",
+        "binary": "dsc-helper.exe"
+      },
+      "darwin-universal": {
+        "url": "",
+        "sha256": "",
+        "binary": "dsc-helper"
+      }
+    }
+  },
+  "pet": {
+    "protocol": 1,
+    "version": "0.11.2",
+    "targets": {
+      "win32-x64": {
+        "url": "",
+        "sha256": "",
+        "binary": "dsc-pet-native.exe"
+      },
+      "darwin-universal": {
+        "url": "",
+        "sha256": "",
+        "binary": "dsc-pet-native"
+      }
+    }
+  }
+}

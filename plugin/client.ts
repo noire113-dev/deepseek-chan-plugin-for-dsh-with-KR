@@ -7,7 +7,7 @@ import { createLifetime } from '../character/lifetime.ts'
 import { log } from '../character/log.ts'
 import * as ttsClient from '../plugins/dsh-tts/src/client/index.js'
 import KOREAN_DICTIONARIES from './locales.ko.json'
-import { OUTFIT_ITEMS, BODY_TYPES as BODY_TYPE_ITEMS, TEXTURE_QUALITIES, RENDER_SCALES, FPS_MODES, PERF_DEFAULTS, PERF_ECO_PRESET } from '../shared/settings.js'
+import { OUTFIT_ITEMS, BODY_TYPES as BODY_TYPE_ITEMS, TEXTURE_QUALITIES, RENDER_SCALES, FPS_MODES, PERF_DEFAULTS, PERF_ECO_PRESET, NATIVE_MODES } from '../shared/settings.js'
 import type { Lifetime } from '../character/lifetime.ts'
 import type { CharacterApi, CharacterPrefs } from '../character/types.ts'
 import type { ConfigForm, CredentialService, DshContext, InstallOutcome, PluginManager, RemoteError } from './dsh-types.ts'
@@ -25,6 +25,7 @@ interface PluginSettings {
   extraLines?: boolean
   mutterKo?: boolean
   mutterKoModel?: string
+  nativeMutter?: string
   authCookieShort?: boolean
   idleSleep?: boolean
   idleSleepMinutes?: number | string
@@ -104,6 +105,7 @@ const idleMinutes = (value: number | string | undefined) => inRange(value, 0, 60
 const perfTextureQualityOf = (value: unknown) => (value === 'balanced' || value === 'eco' ? value : 'original') as 'original' | 'balanced' | 'eco'
 const perfRenderScaleOf = (value: unknown) => (value === 'balanced' || value === 'eco' ? value : 'sharp') as 'sharp' | 'balanced' | 'eco'
 const perfFpsModeOf = (value: unknown) => (value === 'adaptive' || value === 'eco30' ? value : 'unlimited') as 'unlimited' | 'adaptive' | 'eco30'
+const nativeMutterModeOf = (value: unknown) => (value === 'on' ? 'on' : 'off') as 'off' | 'on'
 // ---------- 단축키 ----------
 // 설정 칸을 눌러 원하는 키 조합을 그대로 눌러 등록하고, 실제 입력도 같은 규칙으로 해석한다.
 const SHORTCUT_HINT_ID = 'deepseek-harness-kr-shortcut-hint'
@@ -1030,12 +1032,23 @@ function settingsPage(ctx: DshContext, form: ConfigForm<PluginSettings>, updater
         React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
           ? '작업 중 영어 추론 혼잣말을 이 PC의 CPU에서 도는 작은 모델(Kanana 1.5 2.1B)로 한국어로 바꿉니다. 처음 켜면 엔진과 모델(약 1.6GB)을 자동으로 받고, 켜 두는 동안 메모리를 약 2GB 씁니다. 준비 중이거나 4초 안에 답이 없으면 영어로 중얼거립니다.'
           : 'Turns English reasoning mutters into Korean with a small model (Kanana 1.5 2.1B) on this PC\'s CPU. The first time it is turned on, the engine and model (about 1.6 GB) download automatically; it uses about 2 GB of memory while on. Falls back to English while preparing or if slower than 4 seconds.'),
-        React.createElement(MutterStatus, { ko, on: state.value?.mutterKo === true }),
+        React.createElement(MutterStatus, { ko, on: state.value?.mutterKo === true, nativeOn: nativeMutterModeOf(state.value?.nativeMutter) === 'on' }),
         React.createElement('label', { style: row },
           React.createElement('span', null, ko ? '모델 파일 (선택)' : 'Model file (optional)'),
           React.createElement('input', { type: 'text', style: { flex: 1, maxWidth: 360 }, defaultValue: state.value?.mutterKoModel ?? '', placeholder: ko ? '비우면 기본 모델을 받아 씁니다' : 'Empty downloads the default model', disabled: off,
             /** 입력을 마치면 모델 파일 경로 저장 */
-            onBlur: (event: React.FocusEvent<HTMLInputElement>) => { if (event.target.value !== (state.value?.mutterKoModel ?? '')) change('mutterKoModel', event.target.value.trim()) } }))),
+            onBlur: (event: React.FocusEvent<HTMLInputElement>) => { if (event.target.value !== (state.value?.mutterKoModel ?? '')) change('mutterKoModel', event.target.value.trim()) } })),
+        React.createElement('label', { style: row },
+          React.createElement('span', null, ko ? '실행 엔진 (실험 · Rust 네이티브)' : 'Runtime engine (experimental · native Rust)'),
+          React.createElement('select', {
+            'aria-label': ko ? '한국어 혼잣말 실행 엔진' : 'Korean mutters runtime engine',
+            value: nativeMutterModeOf(state.value?.nativeMutter),
+            disabled: off,
+            onChange: (event: React.ChangeEvent<HTMLSelectElement>) => change('nativeMutter', nativeMutterModeOf(event.target.value)),
+          }, ...NATIVE_MODES.map((item) => React.createElement('option', { key: item.key, value: item.key }, ko ? item.ko : item.en)))),
+        React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
+          ? '기본값은 끄기(기존 node-llama-cpp)입니다. 켜면 Windows x64에서 실험적 Rust 네이티브 엔진(dsc-helper)을 처음 사용할 때 받아 실행합니다. macOS는 실기 검증 전까지 기존 엔진으로 유지되며, 내려받는 중이거나 오류가 나면 자동으로 기존 엔진으로 폴백합니다.'
+          : 'Defaults to Off (legacy node-llama-cpp). When On, Windows x64 downloads and runs the experimental Rust native engine (dsc-helper) on first use. macOS stays on legacy until verified, and downloads or failures fall back to legacy automatically.')),
       React.createElement('section', { 'aria-label': ko ? 'DSH 시작 오류 예방' : 'DSH startup fix', style: { display: 'grid', gap: 10, borderTop: '1px solid rgba(127,127,127,.25)', paddingTop: 14 } },
         React.createElement('label', { style: row },
           React.createElement('strong', null, ko ? '인증 쿠키 3일만 유지' : 'Keep auth cookies for three days'),
@@ -1238,8 +1251,70 @@ function settingsPage(ctx: DshContext, form: ConfigForm<PluginSettings>, updater
 /** 시작 후 호스트 진단 상태를 읽을 때까지 기다리는 시간 (앱 아이콘 적용에 걸리는 시간보다 넉넉히) */
 const HOST_STATUS_DELAY_MS = 15000
 
-/** 호스트가 알려 주는 한국어 혼잣말 준비 상태 (plugin/mutter-runtime.js status) */
-interface MutterState { phase?: string; done?: number; total?: number; problem?: string | null; model?: { loaded?: string | null; problem?: string | null; idleUnloaded?: boolean; loading?: boolean } }
+/** 호스트가 알려 주는 네이티브 dsc-helper 상태 (plugin/native-runtime.js helper status) */
+interface NativeHelperState {
+  mode?: string
+  engine?: string
+  version?: string | null
+  phase?: string
+  progress?: { done?: number; total?: number; ratio?: number }
+  ready?: boolean
+  failed?: boolean
+  reason?: string | null
+}
+/** 호스트가 알려 주는 한국어 혼잣말 준비 상태 (plugin/mutter-runtime.js + native-runtime.js status) */
+interface MutterState {
+  phase?: string
+  done?: number
+  total?: number
+  problem?: string | null
+  model?: { loaded?: string | null; problem?: string | null; idleUnloaded?: boolean; loading?: boolean; engine?: string }
+  native?: NativeHelperState
+}
+/**
+ * 네이티브 Rust(dsc-helper) 엔진 상태 한 줄 (nativeMutter가 켜져 있을 때만 표시)
+ */
+function nativeMutterStatusText(native: NativeHelperState | null | undefined, ko: boolean) {
+  if (!native) return ''
+  const pct = native.progress?.total
+    ? Math.min(100, Math.floor((native.progress.done ?? 0) / native.progress.total * 100))
+    : Math.min(100, Math.floor((native.progress?.ratio ?? 0) * 100))
+  const ver = native.version ? ` v${native.version}` : ''
+  if (native.phase === 'downloading') {
+    return ko ? `네이티브 엔진 받는 중… ${pct}% (완료 전까지 기존 엔진 사용)` : `Downloading native engine… ${pct}% (using legacy meanwhile)`
+  }
+  if (native.phase === 'verifying' || native.phase === 'extracting') {
+    return ko ? '네이티브 엔진 무결성 검증·설치 중…' : 'Verifying and installing native engine…'
+  }
+  if (native.phase === 'failed' || native.failed) {
+    return (ko ? '네이티브 엔진 실패로 기존 엔진 자동 폴백됨' : 'Fell back to legacy after native failure')
+      + (native.reason ? ` (${native.reason})` : '')
+  }
+  if (native.phase === 'unavailable') {
+    if (native.reason === 'macos-unverified') {
+      return ko ? '네이티브 엔진: macOS 실기 검증 전이라 기존 엔진 사용 중' : 'Native engine: using legacy on macOS until verified'
+    }
+    if (native.reason === 'unsupported-platform') {
+      return ko ? '네이티브 엔진: 미지원 플랫폼이라 기존 엔진 사용 중' : 'Native engine: unsupported platform, using legacy'
+    }
+    if (native.reason === 'unconfigured') {
+      return ko ? '네이티브 엔진: 배포 바이너리 미설정 · 기존 엔진 사용 중' : 'Native engine: release binary not configured, using legacy'
+    }
+    return (ko ? '네이티브 엔진 사용 불가 · 기존 엔진 사용 중' : 'Native engine unavailable · using legacy')
+      + (native.reason ? ` (${native.reason})` : '')
+  }
+  if (native.phase === 'error') {
+    return (ko ? '네이티브 엔진 내려받기 오류 · 기존 엔진 사용 중' : 'Native download error · using legacy')
+      + (native.reason ? ` (${native.reason})` : '')
+  }
+  if (native.phase === 'ready') {
+    if (native.engine === 'native') {
+      return ko ? `네이티브 엔진(Rust dsc-helper${ver}) 활성` : `Native engine active (Rust dsc-helper${ver})`
+    }
+    return ko ? `네이티브 엔진(Rust dsc-helper${ver}) 준비 완료` : `Native engine ready (Rust dsc-helper${ver})`
+  }
+  return ko ? '네이티브 엔진 대기 중 (첫 사용 시 온디맨드 설치)' : 'Native engine idle (downloads on first use)'
+}
 /**
  * 한국어 혼잣말 준비 상태 한 줄 (켜져 있는 동안 2초마다 호스트 상태를 읽음)
  * @returns 표시할 문구, 꺼져 있거나 아직 모르면 빈 문자열
@@ -1258,23 +1333,30 @@ function mutterStatusText(state: MutterState | null | undefined, ko: boolean) {
   }
   return ''
 }
-function MutterStatus({ ko, on }: { ko: boolean; on: boolean }) {
+function MutterStatus({ ko, on, nativeOn }: { ko: boolean; on: boolean; nativeOn: boolean }) {
   const [text, setText] = React.useState('')
+  const [nativeText, setNativeText] = React.useState('')
   React.useEffect(() => {
-    if (!on) { setText(''); return }
+    if (!on) { setText(''); setNativeText(''); return }
     let stopped = false
     const read = async () => {
       try {
         const response = await window.fetch('/deepseek-harness-kr/status', { cache: 'no-store' })
         const body = response.ok ? await response.json() as { mutterKo?: MutterState } : null
-        if (!stopped) setText(mutterStatusText(body?.mutterKo, ko))
+        if (!stopped) {
+          setText(mutterStatusText(body?.mutterKo, ko))
+          setNativeText(nativeOn ? nativeMutterStatusText(body?.mutterKo?.native, ko) : '')
+        }
       } catch { /* 상태를 못 읽으면 표시만 생략 */ }
     }
     void read()
     const timer = window.setInterval(read, 2000)
     return () => { stopped = true; window.clearInterval(timer) }
-  }, [on, ko])
-  return text ? React.createElement('p', { style: { margin: 0, fontWeight: 600 }, role: 'status' }, text) : null
+  }, [on, nativeOn, ko])
+  if (!text && !nativeText) return null
+  return React.createElement(React.Fragment, null,
+    text ? React.createElement('p', { style: { margin: 0, fontWeight: 600 }, role: 'status' }, text) : null,
+    nativeText ? React.createElement('p', { style: { margin: 0, opacity: 0.85 }, role: 'status' }, nativeText) : null)
 }
 
 /**
