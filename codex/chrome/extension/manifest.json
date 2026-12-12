@@ -1,0 +1,28 @@
+{
+  "manifest_version": 3,
+  "name": "딥시크짱 · ChatGPT 웹 연동",
+  "version": "1.0.1",
+  "description": "ChatGPT 웹의 답변 시작과 완료를 컴퓨터의 딥시크짱에게 알려요. 대화 내용과 입력한 문장은 읽거나 보내지 않아요.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAws0uwdSmkr91Bhzs7PezuF3+jyk5zU61OtkgAJFzSB5/ZBS2lPj4hSvtXq69khc71Kn5FoKSMYxfWkB6clH+/x3Ie7O5bu+5j2GWhMgEqp0iwuR476FGXyX9fQKvQlUf44DtBccH4rPZZfWmviy4fdBnIxNR5qSDQJ5kEDHinUaY4HcI4tbMvyHdT2mbtOgN6dzGdC21c2KkXDknfdOnqFOARUHZGAyEGnhu12yEUOOj1V8ppU6F1j0RoPun9gi+5FzDdot7DRTDu8HVseqIK4jP/m0hhx4kXfObuw3PgfWawsKvdUTVEEHZ6uxXXtKN8WaLg1QI0TabfSx8/PFDSQIDAQAB",
+  "permissions": [
+    "nativeMessaging"
+  ],
+  "background": {
+    "service_worker": "relay.js"
+  },
+  "action": {
+    "default_title": "딥시크짱 · 클릭해서 연결 확인하기"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://chatgpt.com/*"
+      ],
+      "js": [
+        "observe.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    }
+  ]
+}

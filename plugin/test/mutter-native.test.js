@@ -36,6 +36,8 @@ const MOCK_NATIVE_HELPER_SCRIPT = `
 import readline from 'node:readline'
 
 const mode = process.env.MOCK_MODE || 'ok'
+// POSIX exposes only 8 bits of exit status. Use its SIGILL shell equivalent.
+const illegalInstruction = process.platform === 'win32' ? 0xC000001D : 132
 const write = (obj) => process.stdout.write(JSON.stringify(obj) + '\\n')
 
 if (mode === 'bad-protocol') {
@@ -43,7 +45,7 @@ if (mode === 'bad-protocol') {
 } else if (mode === 'bad-json') {
   process.stdout.write('NOT-JSON-HELLO\\n')
 } else if (mode === 'crash-early') {
-  process.exit(0xC000001D)
+  process.exit(illegalInstruction)
 } else if (mode !== 'hang-hello') {
   write({ type: 'hello', protocol: 1, version: '0.11.1' })
 }
@@ -58,7 +60,7 @@ rl.on('line', (line) => {
     return
   }
   if (msg.type === 'load') {
-    if (mode === 'crash-load') { process.exit(0xC000001D) }
+    if (mode === 'crash-load') { process.exit(illegalInstruction) }
     if (String(msg.modelPath || '').includes('missing')) {
       write({ id: msg.id, problem: '모델 파일을 찾지 못했습니다' })
     } else {
@@ -67,7 +69,7 @@ rl.on('line', (line) => {
     return
   }
   if (msg.type === 'translate') {
-    if (mode === 'crash-translate') { process.exit(0xC000001D) }
+    if (mode === 'crash-translate') { process.exit(illegalInstruction) }
     if (String(msg.modelPath || '').includes('missing')) {
       write({ id: msg.id, error: 'model not found', code: 'no-model' })
       return

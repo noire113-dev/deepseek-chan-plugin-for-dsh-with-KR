@@ -1,6 +1,6 @@
 {
   "name": "deepseek-harness-kr",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "DeepSeek쟝 Plugin for DSH with KR — 한국어 화면과 파스텔 테마, Live2D 캐릭터를 더하는 DSH 플러그인",
   "type": "module",
   "license": "MIT",
@@ -44,7 +44,7 @@
   ],
   "scripts": {
     "build": "node plugin/build.mjs",
-    "test": "node --test plugin/test/*.test.js plugins/dsh-tts/test/*.test.js tools/test/*.test.js",
+    "test": "node --test plugin/test/*.test.js plugins/dsh-tts/test/*.test.js tools/test/*.test.js codex/test/*.test.cjs",
     "typecheck": "tsc -p tsconfig.json",
     "trace:diff": "node plugin/test/trace/harness.mjs --diff",
     "locales": "node plugin/locales.mjs report"

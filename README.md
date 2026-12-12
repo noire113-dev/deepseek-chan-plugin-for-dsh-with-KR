@@ -2,6 +2,8 @@
 
 [DeepSeek Harness](https://github.com/deepseek-ai/deepseek-harness)에 한국어 UI, 라이트·다크 전용 테마, 그리고 살아 움직이는 Live2D 버튜버 **DeepSeek짱**을 더해 주는 플러그인이에요.
 
+**Codex에서도 함께하기** · DSH 없이 바탕화면 펫만 사용하려면 [macOS와 Windows용 실행 안내](codex/README.md)를 확인해 주세요. [ChatGPT 웹 연동](codex/chrome/README.md)도 선택할 수 있어요.
+
 ![DeepSeek짱 v1.0.0 소개 미리보기](docs/preview.gif)
 
 <details>
