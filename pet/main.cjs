@@ -17,7 +17,10 @@ const fs = require('node:fs')
 
 /** 명령줄 인자 `--이름=값`의 값 (없으면 빈 문자열) */
 const arg = (name) => { const hit = process.argv.find((option) => option.startsWith(`--${name}=`)); return hit ? hit.slice(name.length + 3) : '' }
-const PIPE = arg('dsc-pipe'), ASSETS = arg('dsc-assets'), APP = __dirname
+const PIPE = arg('dsc-pipe'), APP = __dirname
+// Explicit standalone mode only. Packaged DSH installations retain the original authenticated pipe.
+const codex = !PIPE && process.argv.includes('--codex-companion') ? require('../codex/host.cjs') : null
+const ASSETS = codex ? path.join(APP, '..', 'assets') : arg('dsc-assets')
 const OWN = '/__app'   // dscpet://assets 아래에서 이 앱 폴더를 가리키는 경로
 const WIN_W = 820, WIN_H = 1160   // 전신(최대 990px = 300×3.3배)과 머리 위 말풍선 자리가 들어가는 크기
 // 우클릭 메뉴. 체크 표시는 페이지가 보내 주는 현재 상태({ size, outfit })로 그린다.
@@ -31,7 +34,7 @@ const MAC = process.platform === 'darwin'
 const SECRET = process.env.DSC_PET_SECRET
 delete process.env.DSC_PET_SECRET
 // 호스트는 표준 오류 꼬리를 종료 알림에 실어 DSH 창 콘솔에 보여 준다
-if (!PIPE || !ASSETS || !SECRET) { process.stderr.write('dsc-pet: missing --dsc-pipe, --dsc-assets or DSC_PET_SECRET\n'); app.exit(1) }
+if (!codex && (!PIPE || !ASSETS || !SECRET)) { process.stderr.write('dsc-pet: missing --dsc-pipe, --dsc-assets or DSC_PET_SECRET\n'); app.exit(1) }
 app.setName('DeepSeekChan Pet')
 if (MAC) {
   app.setActivationPolicy('accessory')                 // Dock·앱 전환기에 안 나타남 (번들 Info.plist 의 LSUIElement 와 겹쳐 둠)
@@ -63,7 +66,10 @@ const placer = createPlacer(() => win, { width: WIN_W, height: WIN_H,
 // 지금 회차 번호(창 안 캐릭터가 펫 창을 열 때마다 올림). 보이기·숨기·붙기 알림에 붙여, 이전 회차 알림과 섞이지 않게 함
 let seq
 /** 호스트로 메시지 보내기 (회차 번호가 있으면 seq 를 붙임, 연결이 끊겼으면 버림) */
-const toHost = (message) => { if (socket && !socket.destroyed) socket.write(JSON.stringify(seq === undefined ? message : { ...message, seq }) + '\n') }
+const toHost = (message) => {
+  if (codex) return codex.receive(message)
+  if (socket && !socket.destroyed) socket.write(JSON.stringify(seq === undefined ? message : { ...message, seq }) + '\n')
+}
 // 진단 기록: 펫 창의 경고·오류는 호스트를 거쳐 DSH 창 콘솔에 나온다. 같은 내용은 한 번만, 서로 다른 내용은 100개까지
 const LOG_LIMIT = 500, sentLogs = new Set()
 /**
@@ -300,9 +306,9 @@ app.whenReady().then(() => {
               click: () => toPage({ type: 'panel', open: true, focus: 'size' }) },
           ] },
           { type: 'separator' },
-          { label: 'Harness로 돌아가기',
+          { label: codex ? '딥시크짱 종료' : 'Harness로 돌아가기',
             /** 창 안으로 돌아가기 */
-            click: () => toPage({ type: 'home' }) },
+            click: () => codex ? app.quit() : toPage({ type: 'home' }) },
           { label: '캐릭터 잠시 숨기기',
             /** 호스트에 캐릭터 설정 끄기 요청 */
             click: () => toHost({ type: 'config', list: [['character', false]] }) },
@@ -327,6 +333,7 @@ app.whenReady().then(() => {
     }
   })
 
+  if (codex) return codex.start(fromHost, win)
   socket = connect(PIPE)
   // 연결 대기 중에도 인증을 첫 메시지로 예약한다.
   socket.write(JSON.stringify({ type: 'auth', secret: SECRET }) + '\n')
