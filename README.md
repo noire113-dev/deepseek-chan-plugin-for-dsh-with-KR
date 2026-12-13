@@ -187,5 +187,6 @@ node tools/check-lines.mjs   # assets/dsc-lines.json 대사 규칙 검사 (대�
 - [@0x2b-or-0xd4](https://github.com/0x2b-or-0xd4) — 단축키 키 녹음 ([#14](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/pull/14)), 바깥 펫 창 우클릭 메뉴·설정 패널 ([#16](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/pull/16)), 이동 키·펫 창·캔버스 단축키 ([#21](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/pull/21))
 - [@ByungHyun21](https://github.com/ByungHyun21) — ETag·304 캐시·질문 카드 감지 개선 ([#17](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/pull/17)), 모바일 입력창 회피 ([#19](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/pull/19)), 모바일 패널 배경 수정 ([#23](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/pull/23)), 동물귀 숨기기 제안 ([#22](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/issues/22))
 - [@mayoxz](https://github.com/mayoxz) — 설치본 아이콘 모듈 누락 제보 및 원인 분석 ([#18](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/issues/18))
+- [@novatuna05](https://github.com/novatuna05) — macOS·Windows용 Codex 독립 바탕화면 펫 모드 및 선택형 ChatGPT 웹 Chrome 연동 ([#43](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/pull/43))
 
 기능과 개선 사항을 보내 주신 모든 분께 감사드려요!
