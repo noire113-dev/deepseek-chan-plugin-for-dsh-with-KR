@@ -443,13 +443,26 @@ function createUpdater({ fetch: fetchImpl = (...args: Parameters<typeof fetch>) 
     storage.clear()
     return false
   }
+  /**
+   * DSH 0.3+는 listBundles(options?)에도 정확히 1개 인자({})를 요구하고,
+   * 구버전 DSH가 0개 인자만 허용할 경우 한 번 폴백한다.
+   */
+  const listBundles = async (pluginManager: PluginManager) => {
+    try {
+      const listed = await pluginManager.listBundles({})
+      if (listed?.ok || (listed?.error?.code !== 'gateway/arguments-invalid' && !/expected 0\b/i.test(message(listed?.error)))) return listed
+    } catch (error) {
+      if (!/expected 0\b/i.test(message(error as Error))) throw error
+    }
+    return pluginManager.listBundles()
+  }
   /** 설치된 버전과 설치 주소(GitHub)의 최신 버전 확인 */
   const check = async () => {
     const mine = ++generation
     if (!manager) { set({ phase: 'unavailable' }); return }
     set({ phase: 'checking', error: '' })
     try {
-      const listed = await manager.listBundles()
+      const listed = await listBundles(manager)
       if (mine !== generation) return
       if (!listed?.ok) throw new Error(message(listed?.error) || 'listBundles failed')
       const row = listed.value.find((item) => item.name === PLUGIN_ID)

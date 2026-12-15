@@ -60,8 +60,8 @@ export interface SlotService {
 export interface BundleRow { name: string; version?: string; source?: string }
 export interface InstallOutcome { application?: string; error?: RemoteError }
 export interface PluginManager {
-  /** 설치된 플러그인 목록 */
-  listBundles(): Promise<RemoteResult<BundleRow[]>>
+  /** 설치된 플러그인 목록 (DSH 0.3+는 빈 옵션 객체 {} 필수, 구버전은 인자 없음) */
+  listBundles(options?: { names?: string[] }): Promise<RemoteResult<BundleRow[]>>
   /**
    * 설치 주소로 플러그인 설치
    * @param spec 설치 주소 (github:owner/repo 등)

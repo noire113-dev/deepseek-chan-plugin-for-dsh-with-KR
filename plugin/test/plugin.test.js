@@ -913,11 +913,16 @@ test('update source parsing and version comparison', () => {
   h.dom.window.close()
 })
 
-function fakeManager({ version = '0.1.2', source = 'git+https://github.com/noire113-dev/deepseek-harness-kr.git', install, remove } = {}) {
+function fakeManager({ version = '0.1.2', source = 'git+https://github.com/noire113-dev/deepseek-harness-kr.git', install, remove, listBundles } = {}) {
   const calls = []
+  const rows = [{ name: 'other', version: '9.9.9' }, { name: 'deepseek-harness-kr', version, source }]
   return {
     calls,
-    async listBundles() { return { ok: true, value: [{ name: 'other', version: '9.9.9' }, { name: 'deepseek-harness-kr', version, source }] } },
+    async listBundles(...args) {
+      if (listBundles) return listBundles(...args)
+      if (args.length !== 1) throw new Error(`client api: pluginManager/listBundles expected 1 argument(s), got ${args.length}`)
+      return { ok: true, value: rows }
+    },
     async installBundle(spec, options) { calls.push(['install', spec, options]); return install ? install(spec, options, calls) : { ok: true, value: { application: 'restart-required', restartReason: 'no-hmr', changed: true } } },
     async removeBundle(name) { calls.push(['remove', name]); return remove ? remove(name) : { ok: true, value: { application: 'applied', changed: true } } },
     async waitForInstall() { return { ok: true, value: null } },
@@ -1020,6 +1025,59 @@ test('updater reports current, unsupported, pinned, failures and a missing manag
   const detached = await run({ fetch: remoteVersion('0.1.3') }, fakeManager())
   detached.detach(); detached.update(); await detached.confirm()
   assert.equal(detached.getSnapshot().phase, 'unavailable')
+})
+
+test('updater passes {} to listBundles for DSH 0.3+ and falls back to 0 args on legacy strict gateways', async () => {
+  const h = clientHarness(); after(() => h.dom.window.close())
+  const { createUpdater } = h.client.internals
+  const rows = [{ name: 'deepseek-harness-kr', version: '1.0.2', source: 'github:noire113-dev/deepseek-chan-plugin-for-dsh-with-KR' }]
+  const normalize = (calls) => JSON.parse(JSON.stringify(calls))
+  const run = async (listBundles) => {
+    const u = createUpdater({ storage: memoryStorage(), fetch: remoteVersion('1.0.3') })
+    u.attach(fakeManager({ listBundles }))
+    await settle()
+    return u
+  }
+
+  // 1) DSH 0.3.0-rc.2: strict 1-arg gateway expects {}
+  const modernArgs = []
+  const modern = await run(async (...args) => {
+    modernArgs.push(args)
+    if (args.length !== 1) throw new Error(`client api: pluginManager/listBundles expected 1 argument(s), got ${args.length}`)
+    return { ok: true, value: rows }
+  })
+  assert.deepEqual(normalize(modernArgs), [[{}]])
+  assert.equal(modern.getSnapshot().phase, 'available')
+
+  // 2) Legacy strict client gateway rejecting 1 arg
+  const legacyThrowArgs = []
+  const legacyThrow = await run(async (...args) => {
+    legacyThrowArgs.push(args)
+    if (args.length !== 0) throw new Error(`client api: pluginManager/listBundles expected 0 argument(s), got ${args.length}`)
+    return { ok: true, value: rows }
+  })
+  assert.deepEqual(normalize(legacyThrowArgs), [[{}], []])
+  assert.equal(legacyThrow.getSnapshot().phase, 'available')
+
+  // 3) Legacy strict server gateway returning gateway/arguments-invalid
+  const legacyErrArgs = []
+  const legacyErr = await run(async (...args) => {
+    legacyErrArgs.push(args)
+    if (args.length !== 0) return { ok: false, error: { code: 'gateway/arguments-invalid', message: 'unexpected "options"' } }
+    return { ok: true, value: rows }
+  })
+  assert.deepEqual(normalize(legacyErrArgs), [[{}], []])
+  assert.equal(legacyErr.getSnapshot().phase, 'available')
+
+  // 4) Unrelated failure does not retry
+  const failArgs = []
+  const failed = await run(async (...args) => {
+    failArgs.push(args)
+    return { ok: false, error: { code: 'gateway/service-unavailable', message: 'offline' } }
+  })
+  assert.deepEqual(normalize(failArgs), [[{}]])
+  assert.equal(failed.getSnapshot().phase, 'check-failed')
+  assert.match(failed.getSnapshot().error, /offline/)
 })
 
 test('settings page shows the update section and still works without the plugin manager', () => {
