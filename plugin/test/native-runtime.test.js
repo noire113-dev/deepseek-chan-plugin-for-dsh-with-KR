@@ -12,9 +12,22 @@ import {
   createNativeRuntime,
   defaultNativeBase,
   extractTgzSafe,
+  hostArch,
   resolvePlatformTarget,
   verifyHello,
 } from '../native-runtime.js'
+
+test('hostArch treats x64 DSH emulated on Windows ARM64 as arm64 so the x64 sidecars stay off', () => {
+  const qualcomm = 'ARMv8 (64-bit) Family 8 Model 2 Revision 201, Qualcomm Technologies Inc'
+  assert.equal(hostArch('win32', 'x64', { PROCESSOR_ARCHITECTURE: 'AMD64', PROCESSOR_IDENTIFIER: qualcomm }), 'arm64', 'x64 에뮬레이션(Prism)')
+  assert.equal(hostArch('win32', 'x64', { PROCESSOR_ARCHITEW6432: 'ARM64' }), 'arm64')
+  assert.equal(hostArch('win32', 'x64', { PROCESSOR_IDENTIFIER: 'Intel64 Family 6 Model 183 Stepping 1, GenuineIntel' }), 'x64', '실제 x64 PC')
+  assert.equal(hostArch('win32', 'x64', { PROCESSOR_IDENTIFIER: 'AMD64 Family 25 Model 97 Stepping 2, AuthenticAMD' }), 'x64')
+  assert.equal(hostArch('win32', 'x64', {}), 'x64', '정보가 없으면 그대로')
+  assert.equal(hostArch('win32', 'arm64', { PROCESSOR_IDENTIFIER: qualcomm }), 'arm64')
+  assert.equal(hostArch('darwin', 'x64', { PROCESSOR_IDENTIFIER: 'ARMv8' }), 'x64', 'Windows 밖에서는 바꾸지 않음')
+  assert.equal(resolvePlatformTarget({ components: {} }, 'pet', 'win32', hostArch('win32', 'x64', { PROCESSOR_IDENTIFIER: qualcomm })).reason, 'unsupported-platform')
+})
 
 const repoRoot = fileURLToPath(new URL('../../', import.meta.url))
 const updateManifestScript = resolve(repoRoot, 'tools/update-native-manifest.mjs')

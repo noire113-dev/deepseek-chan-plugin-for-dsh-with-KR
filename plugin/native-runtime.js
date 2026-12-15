@@ -3,6 +3,7 @@
 // - DSH 기동 시점에는 절대 내려받지 않고, 사용자가 해당 기능을 실제로 켤 때만 ensure(component)를 호출한다.
 // - macOS는 macVerified === true가 명시될 때까지 legacy 폴백(macos-unverified)으로 강제한다(M1).
 // - win32-arm64·Linux 등 미지원 플랫폼은 unsupported-platform을 반환해 legacy로 유지한다(S14).
+//   x64 DSH가 ARM64 Windows에서 에뮬레이션으로 돌 때도 hostArch()로 win32-arm64로 본다.
 // - .tgz를 고유 임시 파일로 내려받아 SHA-256을 엄격히 검증하고, 경로 탈출·링크를 차단한 뒤 원자적으로 설치한다(S8).
 // - 실행 중 크래시/명령어 오류(STATUS_ILLEGAL_INSTRUCTION 등)가 난 버전은 failed-versions.json에 영구 기록해
 //   새 바이너리 버전이 나올 때까지 legacy로 폴백한다(M10, M11).
@@ -232,6 +233,21 @@ function isSafeVersion(value) {
 }
 
 /**
+ * 네이티브 사이드카를 고를 때 쓰는 실제 하드웨어 아키텍처.
+ * Windows on ARM 에서 x64 에뮬레이션으로 도는 DSH(x64 빌드)는 process.arch·os.machine() 이 x64 로 보이지만,
+ * PROCESSOR_IDENTIFIER 에는 실제 CPU(`ARMv8 (64-bit) …`)가 남는다. 이때 arm64 로 보아 win32-arm64(미지원)로 처리해
+ * x64 사이드카를 에뮬레이션으로 돌리지 않고 기존 엔진(Electron 펫 · node-llama-cpp)을 유지한다.
+ * (x64 사이드카를 ARM64 에뮬레이션으로 띄우면 펫 창이 숨김 상태로 남아 캐릭터가 사라지는 문제가 있었다)
+ * @param {string} [platform] @param {string} [arch] @param {Record<string, string | undefined>} [env]
+ * @returns {string}
+ */
+export function hostArch(platform = process.platform, arch = process.arch, env = process.env) {
+  if (platform !== 'win32' || arch !== 'x64') return arch
+  if (/^ARM/i.test(env.PROCESSOR_IDENTIFIER ?? '') || /^ARM64$/i.test(env.PROCESSOR_ARCHITEW6432 ?? '')) return 'arm64'
+  return arch
+}
+
+/**
  * 현재 플랫폼·아키텍처·macVerified 정책에 따라 매니페스트 대상 항목을 결정한다.
  * @param {NativeManifest} manifest
  * @param {NativeComponent} component
@@ -244,7 +260,7 @@ export function resolvePlatformTarget(
   manifest,
   component,
   platform = process.platform,
-  arch = process.arch,
+  arch = hostArch(platform),
   macVerified = false,
 ) {
   assertComponent(component)
@@ -662,7 +678,7 @@ function makeProgress(done, total) {
  */
 export function createNativeRuntime({
   platform = process.platform,
-  arch = process.arch,
+  arch = hostArch(platform),
   baseDir = defaultNativeBase(platform),
   manifest = /** @type {NativeManifest} */ (defaultManifest),
   fetchImpl = (...args) => fetch(...args),
