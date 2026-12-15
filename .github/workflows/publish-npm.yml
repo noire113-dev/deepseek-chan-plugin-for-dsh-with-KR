@@ -1,0 +1,95 @@
+name: publish-npm
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        type: boolean
+        default: true
+        description: Run npm publish --dry-run without publishing
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'release' &&
+       !github.event.release.prerelease &&
+       !github.event.release.draft &&
+       startsWith(github.event.release.tag_name, 'plugin-v'))
+    runs-on: ubuntu-latest
+    env:
+      DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Verify version and tag match
+        if: github.event_name == 'release'
+        env:
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: |
+          NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          EXPECTED="plugin-v${VERSION}"
+          if [ "$RELEASE_TAG" != "$EXPECTED" ]; then
+            echo "::error::Release tag ${RELEASE_TAG} does not match ${EXPECTED} for ${NAME}"
+            exit 1
+          fi
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify build artifacts, typecheck, and tests
+        run: |
+          npm run build
+          git diff --exit-code -- assets/ lib/ pet/ cordis.patch.yml
+          npm run typecheck
+          npm test
+
+      - name: Check if version is already published
+        id: published
+        run: |
+          NAME="$(node -p "require('./package.json').name")"
+          VERSION="$(node -p "require('./package.json').version")"
+          STATUS="$(curl -sS -o /dev/null -w '%{http_code}' "https://registry.npmjs.org/${NAME}/${VERSION}" || true)"
+          echo "name=${NAME}" >> "$GITHUB_OUTPUT"
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          if [ "$STATUS" = "200" ]; then
+            echo "already_published=true" >> "$GITHUB_OUTPUT"
+            if [ "${DRY_RUN}" = "true" ]; then
+              echo "::notice::${NAME}@${VERSION} is already published; dry-run will still run."
+            else
+              echo "::notice::${NAME}@${VERSION} is already published; skipping publish."
+            fi
+          else
+            echo "already_published=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish
+        if: >-
+          steps.published.outputs.already_published != 'true' ||
+          (github.event_name == 'workflow_dispatch' && inputs.dry_run)
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            printf '%s\n' '//registry.npmjs.org/:_authToken=${NODE_AUTH_TOKEN}' >> "$HOME/.npmrc"
+          fi
+          export npm_config_registry=https://registry.npmjs.org
+          npm --version
+          if [ "${DRY_RUN}" = "true" ]; then
+            npm publish --dry-run --access public
+          else
+            npm publish --provenance --access public
+          fi

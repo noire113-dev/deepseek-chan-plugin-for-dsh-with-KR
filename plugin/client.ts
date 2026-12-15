@@ -10,7 +10,7 @@ import KOREAN_DICTIONARIES from './locales.ko.json'
 import { OUTFIT_ITEMS, BODY_TYPES as BODY_TYPE_ITEMS, TEXTURE_QUALITIES, RENDER_SCALES, FPS_MODES, PERF_DEFAULTS, PERF_ECO_PRESET, NATIVE_MODES } from '../shared/settings.js'
 import type { Lifetime } from '../character/lifetime.ts'
 import type { CharacterApi, CharacterPrefs } from '../character/types.ts'
-import type { ConfigForm, CredentialService, DshContext, InstallOutcome, PluginManager, RemoteError } from './dsh-types.ts'
+import type { BundleRow, ConfigForm, CredentialService, DshContext, InstallOutcome, PluginManager, RemoteError, RemoteResult } from './dsh-types.ts'
 
 /** 이 플러그인의 설정값 (스키마는 plugin/host.js). 소품·옷 키는 OUTFIT_ITEMS에서 오므로 이름으로도 읽는다 */
 interface PluginSettings {
@@ -352,6 +352,10 @@ function startCharacter(life: Lifetime, link: CharacterLink, onSetting: (key: st
 // 설치 주소(GitHub)의 package.json 버전과 설치된 버전을 비교하고, Harness 플러그인 관리자의
 // installBundle(설치할 때와 같은 기능)을 같은 설치 주소로 다시 불러 최신 커밋을 받는다.
 
+/** 빌드 시 plugin/build.mjs가 주입한 현재 플러그인 버전 (DSH API 실패 시 폴백용) */
+const PLUGIN_VERSION = typeof __PLUGIN_VERSION__ === 'string' ? __PLUGIN_VERSION__ : null
+const DEFAULT_GITHUB_SOURCE = 'github:noire113-dev/deepseek-chan-plugin-for-dsh-with-KR'
+
 /**
  * GitHub 설치 주소 해석 (github:owner/repo#ref, https·ssh·git+ 주소)
  * @returns { owner, repo, ref }. GitHub이 아니면 null
@@ -363,6 +367,21 @@ function githubSource(spec: string | null) {
   const full = text.match(/^(?:git\+)?(?:https?:\/\/|ssh:\/\/git@|git@)github\.com[/:]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?(?:#(.+))?$/i)
   const match = short || full
   return match ? { owner: match[1], repo: match[2], ref: match[3] || null } : null
+}
+
+/**
+ * npm 레지스트리 설치 여부 판별 (DSH 0.3+의 update === 'registry' 또는 `deepseek-harness-kr@<semver|tag>` 형식)
+ * @returns npm 패키지명, 레지스트리 설치가 아니면 null
+ */
+function registrySource(spec: string | null | undefined, update?: string) {
+  if (update === 'registry') return PLUGIN_ID
+  if (typeof spec !== 'string') return null
+  const text = spec.trim()
+  if (text === PLUGIN_ID) return PLUGIN_ID
+  if (!text.startsWith(PLUGIN_ID + '@')) return null
+  const range = text.slice(PLUGIN_ID.length + 1)
+  if (!range || range.includes(':') || range.includes('/') || range.includes('\\')) return null
+  return PLUGIN_ID
 }
 
 /**
@@ -400,16 +419,18 @@ const browserStorage = {
 
 /** 업데이트 화면 상태. phase마다 updateSection이 안내 문구를 고른다 */
 type UpdatePhase = 'unavailable' | 'checking' | 'current' | 'available' | 'confirm' | 'updating' | 'updated' | 'restart'
+  | 'registry-current' | 'registry-available' | 'manual-update'
   | 'unsupported' | 'pinned' | 'check-failed' | 'update-failed'
 interface UpdateSnapshot { phase: UpdatePhase; current?: string | null; latest?: string | null; source?: string | null; error?: string; from?: string | null }
 
 /**
  * 플러그인 업데이트 상태 관리 생성 (확인 → 확인 요청 → 실제 업데이트). 늦게 끝난 이전 요청은 generation으로 무시
- * @param fetch package.json을 받을 fetch (테스트에서 바꿔 끼움)
+ * @param fetch package.json 또는 npm 레지스트리를 받을 fetch (테스트에서 바꿔 끼움)
  * @param storage 업데이트 요청을 남겨 둘 저장소
  * @param now 지금 시각(ms) 함수
+ * @param version 빌드 시 주입된 플러그인 버전 (테스트에서 덮어쓰기 가능)
  */
-function createUpdater({ fetch: fetchImpl = (...args: Parameters<typeof fetch>) => window.fetch(...args), storage = browserStorage, now = () => Date.now() }: { fetch?: typeof fetch; storage?: typeof browserStorage; now?: () => number } = {}) {
+function createUpdater({ fetch: fetchImpl = (...args: Parameters<typeof fetch>) => window.fetch(...args), storage = browserStorage, now = () => Date.now(), version = PLUGIN_VERSION }: { fetch?: typeof fetch; storage?: typeof browserStorage; now?: () => number; version?: string | null } = {}) {
   const listeners = new Set<() => void>()
   let manager: PluginManager | null = null, generation = 0
   let snapshot: UpdateSnapshot = { phase: 'unavailable' }
@@ -456,27 +477,73 @@ function createUpdater({ fetch: fetchImpl = (...args: Parameters<typeof fetch>) 
     }
     return pluginManager.listBundles()
   }
-  /** 설치된 버전과 설치 주소(GitHub)의 최신 버전 확인 */
+  /** 원격 JSON(GitHub package.json 또는 npm latest)에서 version 문자열 읽기 */
+  const fetchRemoteVersion = async (url: string) => {
+    const response = await fetchImpl(url, { cache: 'no-store' })
+    if (!response.ok) throw new Error('HTTP ' + response.status)
+    const latest = (await response.json())?.version
+    if (typeof latest !== 'string') throw new Error('no version in package.json')
+    return latest
+  }
+  /** 설치된 버전과 설치 주소(npm 또는 GitHub)의 최신 버전 확인 */
   const check = async () => {
     const mine = ++generation
     if (!manager) { set({ phase: 'unavailable' }); return }
     set({ phase: 'checking', error: '' })
+    let listed: RemoteResult<BundleRow[]> | undefined
+    let listError = ''
     try {
-      const listed = await listBundles(manager)
+      listed = await listBundles(manager)
       if (mine !== generation) return
-      if (!listed?.ok) throw new Error(message(listed?.error) || 'listBundles failed')
+      if (!listed?.ok) listError = message(listed?.error) || 'listBundles failed'
+    } catch (error) {
+      if (mine !== generation) return
+      listError = message(error as Error) || 'listBundles failed'
+    }
+    if (!listed?.ok) {
+      const errText = listError || message(listed?.error) || 'listBundles failed'
+      // DSH API가 바뀌어 listBundles가 깨져도, 빌드 시 주입된 자기 버전과 기본 GitHub 최신 버전을 비교해
+      // 새 버전이 있으면 수동 재설치 안내(manual-update)를 보여 준다.
+      if (version) {
+        try {
+          const fallbackGit = githubSource(DEFAULT_GITHUB_SOURCE)!
+          const latest = await fetchRemoteVersion(`https://raw.githubusercontent.com/${fallbackGit.owner}/${fallbackGit.repo}/HEAD/package.json`)
+          if (mine !== generation) return
+          if (compareVersions(latest, version) > 0) {
+            set({ phase: 'manual-update', current: version, latest, source: DEFAULT_GITHUB_SOURCE, error: errText })
+            return
+          }
+        } catch {}
+        if (mine !== generation) return
+      }
+      set({ phase: 'check-failed', current: version, latest: null, error: errText })
+      return
+    }
+    try {
       const row = listed.value.find((item) => item.name === PLUGIN_ID)
-      const current = row?.version ?? null, source = row?.source ?? null
+      const current = row?.version ?? version, source = row?.source ?? null, updateMode = row?.update
+      const npmPkg = registrySource(source, updateMode)
+      if (npmPkg) {
+        const latest = await fetchRemoteVersion(`https://registry.npmjs.org/${encodeURIComponent(npmPkg)}/latest`)
+        if (mine !== generation) return
+        const hasNewer = compareVersions(latest, current) > 0
+        // DSH 0.3+(update === 'registry')는 DSH 본체 공식 업데이터를 쓰도록 안내하고,
+        // DSH 0.2.x npm 설치본은 여기서 바로 새 버전으로 installBundle할 수 있게 둔다.
+        set({ current, latest, source: updateMode === 'registry' ? source : `${npmPkg}@${latest}` })
+        if (await resume(mine)) return
+        if (mine !== generation) return
+        if (updateMode === 'registry') {
+          set({ phase: hasNewer ? 'registry-available' : 'registry-current' })
+        } else {
+          set({ phase: hasNewer ? 'available' : 'current' })
+        }
+        return
+      }
       const github = githubSource(source)
       if (!github) { set({ phase: 'unsupported', current, latest: null, source }); return }
       if (github.ref && /^[0-9a-f]{7,40}$/i.test(github.ref)) { set({ phase: 'pinned', current, latest: null, source }); return }
-      const url = `https://raw.githubusercontent.com/${github.owner}/${github.repo}/${encodeURIComponent(github.ref || 'HEAD')}/package.json`
-      const response = await fetchImpl(url, { cache: 'no-store' })
+      const latest = await fetchRemoteVersion(`https://raw.githubusercontent.com/${github.owner}/${github.repo}/${encodeURIComponent(github.ref || 'HEAD')}/package.json`)
       if (mine !== generation) return
-      if (!response.ok) throw new Error('HTTP ' + response.status)
-      const latest = (await response.json())?.version
-      if (mine !== generation) return
-      if (typeof latest !== 'string') throw new Error('no version in package.json')
       set({ current, latest, source })
       if (await resume(mine)) return
       if (mine !== generation) return
@@ -818,7 +885,11 @@ function updateSection(updater: Updater, ko: boolean) {
     updating: t('업데이트 중입니다. 창을 닫지 마세요.', 'Updating… keep this window open.'),
     updated: t('업데이트했습니다.' + (snapshot.from ? ' (' + snapshot.from + ' → ' + (snapshot.current || snapshot.latest) + ')' : ''), 'Updated.' + (snapshot.from ? ' (' + snapshot.from + ' → ' + (snapshot.current || snapshot.latest) + ')' : '')),
     restart: t('업데이트했습니다. Harness를 다시 시작하면 새 버전이 적용됩니다.', 'Updated. Restart Harness to use the new version.'),
-    unsupported: t('GitHub 주소로 설치한 경우에만 여기서 업데이트할 수 있습니다.', 'Updates here work only for plugins installed from a GitHub address.'),
+    'registry-current': t('최신 버전입니다. (npm · DSH 플러그인 관리자에서 자동 관리됩니다.)', 'You are up to date. (npm · managed by the DSH Plugin Manager.)'),
+    'registry-available': t('새 버전이 있습니다. npm으로 설치된 플러그인은 DSH의 플러그인 목록에서 공식 업데이트를 이용해 주세요.', 'A new version is available. For npm installs, use the official Update action in the DSH Plugins list.'),
+    'manual-update': t('새 버전이 있지만 Harness 플러그인 API가 바뀌어 여기서 자동 업데이트할 수 없습니다. DSH 플러그인 목록에서 제거한 뒤 deepseek-harness-kr (npm) 또는 GitHub 주소로 다시 설치해 주세요.',
+      'A new version is available, but Harness plugin API changes prevent automatic updates here. Remove this plugin in the DSH Plugins list and reinstall deepseek-harness-kr (npm) or the GitHub URL.'),
+    unsupported: t('GitHub 또는 npm으로 설치한 경우에만 여기서 업데이트를 확인할 수 있습니다.', 'Update checks here work only for plugins installed from GitHub or npm.'),
     pinned: t('특정 커밋으로 고정한 설치는 여기서 업데이트할 수 없습니다.', 'This install is pinned to a commit, so it is not updated here.'),
     'check-failed': t('업데이트를 확인하지 못했습니다.', 'Could not check for updates.'),
     'update-failed': t('업데이트하지 못했습니다.', 'Update failed.'),
@@ -1701,6 +1772,6 @@ const links = new WeakMap<DshContext, CharacterLink>()
 export const inject = ['locale', 'theme', 'configForms', 'slots']
 export { apply }
 // 테스트용
-export const internals = { githubSource, compareVersions, createUpdater, createKeyStore, ttsSignature, parseJsonObject, parseShortcut, shortcutFromEvent, shortcutKeyDown, dragKeyDown, matchesShortcut, panelHidesInWindowCharacter, characterPrefs, nativeMutterModeOf, nativePetModeOf, nativeMutterStatusText, petNativeStatusText,
+export const internals = { githubSource, registrySource, compareVersions, createUpdater, createKeyStore, ttsSignature, parseJsonObject, parseShortcut, shortcutFromEvent, shortcutKeyDown, dragKeyDown, matchesShortcut, panelHidesInWindowCharacter, characterPrefs, nativeMutterModeOf, nativePetModeOf, nativeMutterStatusText, petNativeStatusText,
   /** apply(ctx)가 만든 캐릭터 연결 */
   linkOf: (ctx: DshContext) => links.get(ctx) }

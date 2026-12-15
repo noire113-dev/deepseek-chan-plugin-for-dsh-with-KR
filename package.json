@@ -1,7 +1,23 @@
 {
   "name": "deepseek-harness-kr",
-  "version": "1.0.3",
+  "version": "1.0.4",
   "description": "DeepSeek쟝 Plugin for DSH with KR — 한국어 화면과 파스텔 테마, Live2D 캐릭터를 더하는 DSH 플러그인",
+  "keywords": [
+    "deepseek-harness",
+    "dsh",
+    "dsh-plugin",
+    "korean",
+    "live2d",
+    "desktop-pet"
+  ],
+  "homepage": "https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR#readme",
+  "bugs": {
+    "url": "https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR.git"
+  },
   "type": "module",
   "license": "MIT",
   "contributors": [

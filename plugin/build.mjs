@@ -9,7 +9,9 @@ import { dirname, join } from 'node:path'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = dirname(here)
-const packageName = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).name
+const pkg = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
+const packageName = pkg.name
+const packageVersion = pkg.version
 const GENERATED = '// 빌드 산출물입니다. 직접 고치지 말고 소스(character/, plugin/client.ts, shared/)를 고친 뒤 npm run build 하세요.'
 
 /** esbuild 불러오기 (ESBUILD 환경 변수 경로 우선, 없으면 esbuild 패키지). 못 불러오면 설치 안내 오류 */
@@ -36,6 +38,7 @@ const client = await esbuild.build({
   entryPoints: [join(here, 'client.ts')],
   format: 'cjs',
   external: ['react'],
+  define: { __PLUGIN_VERSION__: JSON.stringify(packageVersion) },
   banner: { js: `${GENERATED}\nwindow.__ModuleLoader__.load({ id: ${JSON.stringify(packageName)}, factory: (require) => {\nvar module = { exports: {} }; var exports = module.exports;` },
   footer: { js: 'return module.exports;\n} });' },
 })

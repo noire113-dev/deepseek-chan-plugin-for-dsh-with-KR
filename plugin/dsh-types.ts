@@ -57,7 +57,7 @@ export interface SlotService {
 }
 
 /** remote.pluginManager: 설치된 플러그인 목록과 설치·제거 */
-export interface BundleRow { name: string; version?: string; source?: string }
+export interface BundleRow { name: string; version?: string; source?: string; update?: 'registry' | 'git' }
 export interface InstallOutcome { application?: string; error?: RemoteError }
 export interface PluginManager {
   /** 설치된 플러그인 목록 (DSH 0.3+는 빈 옵션 객체 {} 필수, 구버전은 인자 없음) */
@@ -127,6 +127,8 @@ export interface DshContext {
 }
 
 declare global {
+  /** plugin/build.mjs가 빌드 시 package.json version을 주입한다 */
+  const __PLUGIN_VERSION__: string | undefined
   interface Window {
     /** 이전 apply가 남긴 정리 함수 (같은 페이지에서 다시 붙을 때 먼저 부른다) */
     __deepseekHarnessKrDispose?: Dispose

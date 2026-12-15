@@ -897,7 +897,7 @@ test('core worker is registered for termination when the plugin unloads', async 
 
 test('update source parsing and version comparison', () => {
   const h = clientHarness()
-  const { compareVersions } = h.client.internals
+  const { compareVersions, registrySource } = h.client.internals
   const githubSource = (spec) => { const r = h.client.internals.githubSource(spec); return r && { ...r } }
   assert.deepEqual(githubSource('git+https://github.com/noire113-dev/deepseek-harness-kr.git'), { owner: 'noire113-dev', repo: 'deepseek-harness-kr', ref: null })
   assert.deepEqual(githubSource('github:someone/fork#dev'), { owner: 'someone', repo: 'fork', ref: 'dev' })
@@ -905,6 +905,14 @@ test('update source parsing and version comparison', () => {
   assert.equal(githubSource('C:/plugins/deepseek-harness-kr'), null)
   assert.equal(githubSource('git+file:///C:/x/y'), null)
   assert.equal(githubSource(undefined), null)
+  assert.equal(registrySource('deepseek-harness-kr@^1.0.4'), 'deepseek-harness-kr')
+  assert.equal(registrySource('deepseek-harness-kr@1.0.4'), 'deepseek-harness-kr')
+  assert.equal(registrySource('deepseek-harness-kr'), 'deepseek-harness-kr')
+  assert.equal(registrySource('anything', 'registry'), 'deepseek-harness-kr')
+  assert.equal(registrySource('deepseek-harness-kr@npm:other'), null)
+  assert.equal(registrySource('deepseek-harness-kr@file:../x'), null)
+  assert.equal(registrySource('git+https://github.com/noire113-dev/deepseek-harness-kr.git'), null)
+  assert.equal(registrySource('C:/plugins/deepseek-harness-kr'), null)
   assert(compareVersions('0.1.3', '0.1.2') > 0)
   assert(compareVersions('0.2.0', '0.1.10') > 0)
   assert.equal(compareVersions('0.1.2', '0.1.2'), 0)
@@ -913,9 +921,9 @@ test('update source parsing and version comparison', () => {
   h.dom.window.close()
 })
 
-function fakeManager({ version = '0.1.2', source = 'git+https://github.com/noire113-dev/deepseek-harness-kr.git', install, remove, listBundles } = {}) {
+function fakeManager({ version = '0.1.2', source = 'git+https://github.com/noire113-dev/deepseek-harness-kr.git', update, install, remove, listBundles } = {}) {
   const calls = []
-  const rows = [{ name: 'other', version: '9.9.9' }, { name: 'deepseek-harness-kr', version, source }]
+  const rows = [{ name: 'other', version: '9.9.9' }, { name: 'deepseek-harness-kr', version, source, ...(update ? { update } : {}) }]
   return {
     calls,
     async listBundles(...args) {
@@ -1078,6 +1086,69 @@ test('updater passes {} to listBundles for DSH 0.3+ and falls back to 0 args on 
   assert.deepEqual(normalize(failArgs), [[{}]])
   assert.equal(failed.getSnapshot().phase, 'check-failed')
   assert.match(failed.getSnapshot().error, /offline/)
+})
+
+test('updater handles npm registry installs (DSH 0.3+ official updater & 0.2.x fallback) and listBundles breakage fallback', async () => {
+  const h = clientHarness(); after(() => h.dom.window.close())
+  const { createUpdater } = h.client.internals
+
+  // 1) DSH 0.3+ npm install (update: 'registry'): up to date & newer available
+  const npmUrls = []
+  const regCurrent = createUpdater({
+    storage: memoryStorage(),
+    fetch: async (url) => { npmUrls.push(url); return { ok: true, status: 200, json: async () => ({ version: '1.0.4' }) } },
+  })
+  regCurrent.attach(fakeManager({ version: '1.0.4', source: 'deepseek-harness-kr@^1.0.4', update: 'registry' }))
+  await settle()
+  assert.deepEqual(npmUrls, ['https://registry.npmjs.org/deepseek-harness-kr/latest'])
+  assert.equal(regCurrent.getSnapshot().phase, 'registry-current')
+
+  const regNewer = createUpdater({ storage: memoryStorage(), fetch: remoteVersion('1.0.5') })
+  regNewer.attach(fakeManager({ version: '1.0.4', source: 'deepseek-harness-kr@^1.0.4', update: 'registry' }))
+  await settle()
+  assert.equal(regNewer.getSnapshot().phase, 'registry-available')
+  assert.equal(regNewer.getSnapshot().latest, '1.0.5')
+  regNewer.update()
+  assert.equal(regNewer.getSnapshot().phase, 'registry-available', 'DSH 0.3+ registry install defers to DSH official updater')
+
+  // 2) DSH 0.2.x npm install (no update field): allows in-plugin update with exact version spec
+  const legacyNpmManager = fakeManager({ version: '1.0.4', source: 'deepseek-harness-kr@^1.0.4' })
+  const legacyNpm = createUpdater({ storage: memoryStorage(), fetch: remoteVersion('1.0.5') })
+  legacyNpm.attach(legacyNpmManager); await settle()
+  assert.equal(legacyNpm.getSnapshot().phase, 'available')
+  legacyNpm.update(); await legacyNpm.confirm()
+  assert.equal(legacyNpmManager.calls[0][1], 'deepseek-harness-kr@1.0.5')
+  assert.equal(legacyNpm.getSnapshot().phase, 'restart')
+
+  // 3) Future DSH breaks listBundles (e.g., expects 2 args): falls back to built-in version vs GitHub package.json
+  const fallbackUrls = []
+  const broken = createUpdater({
+    storage: memoryStorage(),
+    version: '1.0.4',
+    fetch: async (url) => { fallbackUrls.push(url); return { ok: true, status: 200, json: async () => ({ version: '1.0.5' }) } },
+  })
+  broken.attach(fakeManager({
+    listBundles: async () => { throw new Error('client api: pluginManager/listBundles expected 2 argument(s), got 1') },
+  }))
+  await settle()
+  assert.deepEqual(fallbackUrls, ['https://raw.githubusercontent.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/HEAD/package.json'])
+  assert.equal(broken.getSnapshot().phase, 'manual-update')
+  assert.equal(broken.getSnapshot().current, '1.0.4')
+  assert.equal(broken.getSnapshot().latest, '1.0.5')
+  assert.match(broken.getSnapshot().error, /expected 2 argument/)
+
+  // 4) listBundles broken AND offline (fallback fetch fails): reports original check-failed error
+  const brokenOffline = createUpdater({
+    storage: memoryStorage(),
+    version: '1.0.4',
+    fetch: async () => { throw new Error('network down') },
+  })
+  brokenOffline.attach(fakeManager({
+    listBundles: async () => { throw new Error('client api: pluginManager/listBundles expected 2 argument(s), got 1') },
+  }))
+  await settle()
+  assert.equal(brokenOffline.getSnapshot().phase, 'check-failed')
+  assert.match(brokenOffline.getSnapshot().error, /expected 2 argument/)
 })
 
 test('settings page shows the update section and still works without the plugin manager', () => {
