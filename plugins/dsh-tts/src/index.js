@@ -8,7 +8,7 @@
  * @module dsh-tts
  */
 import { normalize } from './config.js'
-import { createSpeakHandler, createStateHandler, SPEAK_ROUTE, STATE_ROUTE, rejectRequest } from './host.js'
+import { createSpeakHandler, createStateHandler, SPEAK_ROUTE, STATE_ROUTE, rejectRequest, connectionRejection } from './host.js'
 
 /** Stable Cordis plugin name; the Loader row id in cordis.patch.yml is 'tts'. */
 export const name = 'dsh-tts'
@@ -61,10 +61,11 @@ export function registerSpeechRoutes(ctx, read, deps = {}) {
     const cleanups = []
     try {
       read()
-      const rejection = (req) => typeof ctx.connection?.requestRejection === 'function' ? ctx.connection.requestRejection(req) : 503
+      const rejection = connectionRejection(ctx)
       const options = { resolveApiKey: credentialResolver(ctx), ...deps, rejection }
       const handlers = [[STATE_ROUTE, createStateHandler(read, options)], [SPEAK_ROUTE, createSpeakHandler(read, options)]]
-      for (const [path, handler] of handlers) cleanups.push(ctx.webServer.register({ kind: 'exact', path, handler: whileEnabled(read, handler, rejection) }))
+      // auth: DSH 0.3+ WebServer 인증 정책 (0.2.x 는 이 필드를 무시하고 requestRejection 으로 검사)
+      for (const [path, handler] of handlers) cleanups.push(ctx.webServer.register({ kind: 'exact', path, auth: 'required', handler: whileEnabled(read, handler, rejection) }))
     } catch {
       for (const cleanup of cleanups.reverse()) cleanup?.()
       console.warn('TTS 초기화 실패: 음성을 비활성화합니다.')

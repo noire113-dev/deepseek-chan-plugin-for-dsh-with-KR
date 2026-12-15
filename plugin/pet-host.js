@@ -779,7 +779,7 @@ const readJson = (req, limit = 256 * 1024) => new Promise((resolve, reject) => {
 
 /**
  * 창 안 캐릭터가 부르는 경로의 처리기: GET poll(상태 + 쌓인 알림을 비움), POST warm·open·send·hide
- * 프로세스를 띄우는 경로라 DSH 연결 서비스의 인증 검사(requestRejection)를 통과한 요청만 받음. 검사기가 없으면 모두 거절
+ * 프로세스를 띄우는 경로라 DSH 인증(0.2.x: requestRejection, 0.3.x+: WebServer auth: 'required')을 통과한 요청만 받음. 검사기가 없으면 모두 거절
  * @param {ReturnType<typeof createPetManager>} pet
  * @param {(req: import('node:http').IncomingMessage) => number | undefined} [rejection] 거절할 HTTP 상태 코드 (통과면 undefined)
  * @returns {(req: IncomingMessage, res: ServerResponse) => Promise<void>}

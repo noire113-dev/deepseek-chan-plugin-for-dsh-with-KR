@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { EventEmitter, once } from 'node:events'
 import { connect } from 'node:net'
-import { createSpeakHandler, createStateHandler } from '../../plugins/dsh-tts/src/host.js'
+import { connectionRejection, createSpeakHandler, createStateHandler } from '../../plugins/dsh-tts/src/host.js'
 import { registerSpeechRoutes } from '../../plugins/dsh-tts/src/index.js'
 import { normalize } from '../../plugins/dsh-tts/src/config.js'
 import { apply, ASSET_PATH, AVATAR_PATH, Config, readLive, STATUS_PATH } from '../host.js'
@@ -39,6 +39,35 @@ test('registered TTS routes require Harness auth even when disabled', async () =
     }
     disposers.forEach((fn) => fn?.())
   }
+})
+
+test('connectionRejection follows DSH 0.2 requestRejection, trusts DSH 0.3 WebServer admission, else 503', () => {
+  const ctx = /** @type {{ connection?: object }} */ ({})
+  const rejection = connectionRejection(ctx)
+  assert.equal(rejection({}), 503, '연결 서비스가 없으면 거절')
+  ctx.connection = { requestRejection: () => 401 }
+  assert.equal(rejection({}), 401, 'DSH 0.2.x 검사기 결과를 그대로 따름 (요청마다 새로 읽음)')
+  ctx.connection = { requestRejection: () => undefined, admit() {} }
+  assert.equal(rejection({}), undefined, '두 API가 다 있으면 requestRejection 우선')
+  ctx.connection = { admit() { throw Error('handlers must not re-admit') } }
+  assert.equal(rejection({}), undefined, 'DSH 0.3.x: WebServer가 이미 인증한 요청은 통과')
+  ctx.connection = { admit: true }
+  assert.equal(rejection({}), 503, 'admit 이 함수가 아니면 거절')
+})
+
+test('DSH 0.3: authenticated routes declare auth required and pass once WebServer admitted the request', async () => {
+  const routes = new Map()
+  apply({ connection: { admit() {} }, effect(fn) { fn() }, webServer: { register(route) { routes.set(route.path, route); return () => {} } } },
+    { tts: { enabled: false } }, { applyIcon: async () => ({}), petOptions: { exe: null, platform: 'linux' } })
+  for (const path of [AVATAR_PATH, AVATAR_CACHE_PATH, MUTTER_KO_PATH, STATUS_PATH, PET_PATH, '/dsh-tts/state', '/dsh-tts/speak']) {
+    assert.equal(routes.get(path)?.auth, 'required', `${path} 는 인증 필요 경로로 등록`)
+  }
+  const res = response()
+  await routes.get(STATUS_PATH).handler({ method: 'GET' }, res)
+  assert.equal(res.status, 200, '상태 경로가 503 으로 막히지 않음')
+  const pet = response()
+  await routes.get(PET_PATH).handler({ method: 'GET', url: PET_PATH + '/poll' }, pet)
+  assert.equal(pet.status, 200, '펫 경로가 503 으로 막히지 않음')
 })
 
 test('invalid TTS initialization and partial registration preserve assets and pet routes', () => {

@@ -1,6 +1,6 @@
 {
   "name": "deepseek-harness-kr",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "DeepSeek쟝 Plugin for DSH with KR — 한국어 화면과 파스텔 테마, Live2D 캐릭터를 더하는 DSH 플러그인",
   "type": "module",
   "license": "MIT",
@@ -54,7 +54,7 @@
   },
   "dsh": {
     "engines": {
-      "dsh": ">=0.2.1-rc.5 <0.3.0"
+      "dsh": ">=0.2.1-rc.5 <0.4.0"
     },
     "bundle": {
       "patch": "./cordis.patch.yml"

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { pipeline } from 'node:stream/promises'
 import { normalize as normalizeTts } from '../plugins/dsh-tts/src/config.js'
 import { registerSpeechRoutes } from '../plugins/dsh-tts/src/index.js'
+import { connectionRejection } from '../plugins/dsh-tts/src/host.js'
 import { createPetHandler, createPetManager, PET_PATH } from './pet-host.js'
 import { applyShortcutIcon } from './app-icon.js'
 import { AVATAR_CACHE_PATH, createAoCacheHandler } from './avatar-cache.js'
@@ -27,8 +28,8 @@ export const inject = ['webServer', 'connection']
  * DSH 컨텍스트 중 이 플러그인이 쓰는 범위 (registerSpeechRoutes 에도 그대로 넘김)
  * @typedef {object} HostContext
  * @property {(fn: () => (() => void) | void | undefined, label: string) => void} effect
- * @property {{ register(route: { kind: 'prefix' | 'exact', path: string, handler: RequestHandler }): (() => void) | undefined }} webServer
- * @property {{ requestRejection?: (req: IncomingMessage) => number | undefined } | undefined} connection
+ * @property {{ register(route: { kind: 'prefix' | 'exact', path: string, auth?: 'anonymous' | 'required' | 'deny', handler: RequestHandler }): (() => void) | undefined }} webServer auth 는 DSH 0.3+ 인증 정책 (0.2.x 는 무시)
+ * @property {{ requestRejection?: (req: IncomingMessage) => number | undefined, admit?: unknown } | undefined} connection DSH 0.2.x 는 requestRejection, 0.3.x+ 는 admit
  */
 /**
  * 설정 중 이 파일이 읽는 값 (volatile 참조일 수 있어 readLive로 읽음)
@@ -255,12 +256,12 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: ASSET_PATH, handler: createAssetHandler() }), 'deepseek-harness-kr: assets')
   // 말풍선 음성: 설정 화면에서 바꾼 값(volatile)을 요청마다 다시 읽는다. 꺼져 있으면 404.
   registerSpeechRoutes(ctx, () => normalizeTts(readLive(config?.tts)))
-  /** 펫·상태 경로 요청의 거절 상태 코드. DSH 연결 서비스 검사기 결과(통과면 undefined), 검사기가 없으면 503 @param {IncomingMessage} req */
-  const rejection = (req) => { const connection = ctx.connection; return typeof connection?.requestRejection === 'function' ? connection.requestRejection(req) : 503 }
+  // 펫·상태 경로 요청의 거절 상태 코드 (통과면 undefined). DSH 0.2.x 는 requestRejection, 0.3.x+ 는 WebServer 의 auth: 'required' 인증 (connectionRejection 참고)
+  const rejection = connectionRejection(ctx)
   /** 앱 바로가기 아이콘의 마지막 실패 사유 (성공하거나 해당 없으면 null) */
   let appIconProblem = /** @type {{ reason: string, message?: string } | null} */ (null)
   // 3D 모델 폴더: 설정값(volatile)을 요청마다 읽고, 비어 있으면 404. 사용자 폴더라 인증된 요청만 받는다
-  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: AVATAR_PATH, handler: async (req, res) => {
+  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: AVATAR_PATH, auth: 'required', handler: async (req, res) => {
     const denied = rejection(req)
     if (denied !== undefined) { res.writeHead(denied); res.end(); return }
     const dir = readLive(config?.avatarModelDir)
@@ -268,7 +269,7 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
     await createAssetHandler(dir.trim(), AVATAR_PATH)(req, res)
   } }), 'deepseek-harness-kr: avatar')
   // 3D 모델 AO 굽기 캐시: 키는 모델 폴더 안 실제 파일·크기·수정 시각·굽기 설정으로 호스트가 정함 (avatar-cache.js)
-  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: AVATAR_CACHE_PATH,
+  ctx.effect(() => ctx.webServer.register({ kind: 'exact', path: AVATAR_CACHE_PATH, auth: 'required',
     handler: createAoCacheHandler({ modelDir: () => readLive(config?.avatarModelDir), rejection, ...(avatarCacheDir ? { cacheDir: avatarCacheDir } : {}) }) }), 'deepseek-harness-kr: avatar cache')
   // 인증 쿠키 3일만 유지: 설정(volatile)을 몇 초마다 확인해 켜면 감싸고 끄면 되돌림. DSH 구조가 달라 감쌀 수 없으면 아무것도 하지 않음
   ctx.effect(() => {
@@ -397,7 +398,7 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
         void mutter.warm(file)
       }, (error) => log('한국어 혼잣말 준비 실패: ' + (error?.message ?? error)))
     }
-    const unregister = ctx.webServer.register({ kind: 'exact', path: MUTTER_KO_PATH, handler: createMutterHandler(mutter, read, rejection, warmUp) })
+    const unregister = ctx.webServer.register({ kind: 'exact', path: MUTTER_KO_PATH, auth: 'required', handler: createMutterHandler(mutter, read, rejection, warmUp) })
     // DSH가 시작될 때는 아무것도 하지 않고, 화면이 뜬 뒤 화면 쪽이 보내는 warm 요청에서 준비한다(시작을 늦추지 않게).
     // 시작한 뒤에 켜거나 모델 파일을 바꾸면 바로 준비, 끄면 메모리에서 내림 (설정은 volatile이라 몇 초마다 확인, 바뀐 경우에만. 실패하면 껐다 켜서 다시 시도)
     let starting = true
@@ -435,6 +436,7 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact',
     path: STATUS_PATH,
+    auth: 'required',
     handler: createStatusHandler(() => {
       const macosTest = syncNativeMacosTest()
       const nativeStatus = nativeRuntime.status({ allowUnverifiedMacos: macosTest })
@@ -514,7 +516,7 @@ export function apply(ctx, config, { applyIcon = applyShortcutIcon, avatarCacheD
       ...petOptions,
     })
     petRuntimeInfo = () => pet.runtimeInfo()
-    const unregister = ctx.webServer.register({ kind: 'prefix', path: PET_PATH, handler: createPetHandler(pet, rejection) })
+    const unregister = ctx.webServer.register({ kind: 'prefix', path: PET_PATH, auth: 'required', handler: createPetHandler(pet, rejection) })
     let lastIdle = readPetIdleMs()
     const timer = setInterval(() => {
       syncNativeMacosTest()

@@ -303,6 +303,26 @@ export function createSpeakHandler(config, deps = {}) {
   }
 }
 
+/**
+ * DSH 연결 서비스 기준으로 요청을 거절할 HTTP 상태 코드를 돌려주는 함수 만들기 (통과면 undefined).
+ * 연결 서비스는 요청마다 ctx.connection 에서 새로 읽는다.
+ * - DSH 0.2.x: connection.requestRejection(req) 가 출처·자격 증명을 검사한다.
+ * - DSH 0.3.x 이상: requestRejection 이 없어지고 connection.admit 이 생겼다. WebServer 가 경로의
+ *   auth('required', 기본값)로 먼저 인증하고 인증된 요청만 처리기로 넘기므로(처리기는 다시 검사하지 않음)
+ *   처리기까지 온 요청은 통과시킨다. 그래서 이 함수를 쓰는 경로는 auth: 'required' 로 등록한다.
+ * - 둘 다 없으면 인증할 수 없으므로 503.
+ * @param {{ connection?: { requestRejection?: (req: import('node:http').IncomingMessage) => number | undefined, admit?: unknown } }} ctx Cordis 컨텍스트
+ * @returns {(req: import('node:http').IncomingMessage) => number | undefined}
+ */
+export function connectionRejection(ctx) {
+  return (req) => {
+    const connection = ctx.connection
+    if (typeof connection?.requestRejection === 'function') return connection.requestRejection(req)
+    if (typeof connection?.admit === 'function') return undefined
+    return 503
+  }
+}
+
 // 인증 서비스가 없으면 차단한다.
 export function rejectRequest(req, res, rejection = () => 503) {
   let denied

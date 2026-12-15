@@ -136,7 +136,7 @@ DSH Desktop 앱과 웹 UI에서 바로 쓸 수 있어요 (CLI/TUI·headless 제�
 <details>
 <summary><b>🛠️ 개발자 가이드 (폴더 구조 · 빌드 · 테스트 · 대사 수정 · 호환성)</b></summary>
 
-- **지원 DSH 버전**: `0.2.1-rc.5` 이상 `0.3` 미만 (`0.2.2` Windows/macOS 검증 완료).
+- **지원 DSH 버전**: `0.2.1-rc.5` 이상 `0.4` 미만 (`0.2.2` Windows/macOS, `0.3.0-rc.2` Windows 검증 완료).
 
 #### 폴더 구성
 | 폴더 | 역할 |
