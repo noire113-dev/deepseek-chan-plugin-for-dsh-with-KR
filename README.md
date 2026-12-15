@@ -22,16 +22,19 @@ https://github.com/user-attachments/assets/e06589f3-9eca-4f66-9f99-977029aaab22
 DSH Desktop 앱과 웹 UI에서 바로 쓸 수 있어요 (CLI/TUI·headless 제외). Node/npm을 따로 깔 필요도 없어요!
 
 1. Harness의 **Plugins** → **+ Add plugin** 클릭
-2. 아래 GitHub 주소를 붙여넣고 설치·활성화:
+2. 아래 **npm 패키지 이름**(권장 · DSH `0.3+` 공식 자동 업데이트 지원)을 입력하고 설치·활성화:
    ```text
-   git+https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR.git
+   deepseek-harness-kr
    ```
+   <sub>*(GitHub 주소로 직접 설치하려면 `git+https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR.git` 입력)*</sub>
 3. 한국어가 자동으로 안 바뀌면 **Settings → General → Language → 한국어** 선택!
 
-- **업데이트**: **플러그인 → 이 플러그인 → `deepseek-harness-kr` → 아래쪽 업데이트 → 계속** 클릭 후 DSH를 트레이에서 완전히 종료했다가 다시 켜 주세요.
+- **업데이트**:
+  - **npm 설치본(권장)**: DSH `0.3+`의 **플러그인 목록**에서 공식 업데이트 버튼 한 번으로 안전하게 업데이트돼요 (실패 시 자동 롤백 지원).
+  - **기존 GitHub 설치본**: **플러그인 → 이 플러그인 → `deepseek-harness-kr` → 아래쪽 업데이트 → 계속** 클릭 후 DSH를 트레이에서 완전히 종료했다가 다시 켜 주세요.
 
-> **💡 DSH `0.3.0-rc.2` 이상에서 플러그인 `v1.0.2` 이하를 사용 중인 경우**  
-> 구버전(`v1.0.2` 이하)에서는 DSH `0.3+` API 변경으로 설정 화면의 **업데이트 확인** 버튼이 동작하지 않아요([#45](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/issues/45)). **이번 1회에 한해** DSH 플러그인 목록에서 플러그인을 제거한 뒤 위 주소로 다시 설치(설정은 그대로 유지돼요!)하고 DSH를 완전히 재시작해 주세요. `v1.0.3` 이후부터는 설정 화면에서 바로 업데이트할 수 있어요. *(DSH `0.2.x`에서는 기존처럼 바로 업데이트돼요!)*
+> **💡 기존 GitHub 설치 사용자 · DSH `0.3.0-rc.2+`에서 `v1.0.2` 이하를 쓰는 경우**  
+> DSH `0.3+` API 변경으로 구버전(`v1.0.2` 이하)에서는 설정 화면의 **업데이트 확인** 버튼이 동작하지 않아요([#45](https://github.com/noire113-dev/deepseek-chan-plugin-for-dsh-with-KR/issues/45)). DSH 플러그인 목록에서 기존 플러그인을 제거한 뒤 위 **`deepseek-harness-kr`**(npm)로 다시 설치(설정은 그대로 유지돼요!)하고 DSH를 완전히 재시작하시면, 앞으로 DSH 공식 업데이터로 끊김 없이 업데이트할 수 있어요. *(DSH `0.2.x`에서는 기존처럼 설정 화면에서 바로 업데이트돼요!)*
 
 ---
 
