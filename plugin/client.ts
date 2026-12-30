@@ -418,9 +418,9 @@ const browserStorage = {
 }
 
 /** 업데이트 화면 상태. phase마다 updateSection이 안내 문구를 고른다 */
-type UpdatePhase = 'unavailable' | 'checking' | 'current' | 'available' | 'confirm' | 'updating' | 'updated' | 'restart'
-  | 'registry-current' | 'registry-available' | 'manual-update'
-  | 'unsupported' | 'pinned' | 'check-failed' | 'update-failed'
+type VersionPhase = 'current' | 'available' | 'registry-current' | 'registry-available'
+type UpdatePhase = VersionPhase | 'unavailable' | 'checking' | 'confirm' | 'updating' | 'updated' | 'restart'
+  | 'manual-update' | 'unsupported' | 'pinned' | 'check-failed' | 'update-failed'
 interface UpdateSnapshot { phase: UpdatePhase; current?: string | null; latest?: string | null; source?: string | null; error?: string; from?: string | null }
 
 /**
@@ -440,13 +440,21 @@ function createUpdater({ fetch: fetchImpl = (...args: Parameters<typeof fetch>) 
   const message = (error: { message?: string; code?: string } | null | undefined) => (error && (error.message || error.code || String(error))) || ''
   /** 설치 결과의 실패 사유 문구 ("code: diagnostic", 없으면 'failed') */
   const failure = (value: { error?: RemoteError } | undefined) => [value?.error?.code, value?.error?.diagnostic].filter(Boolean).join(': ') || 'failed'
+  /** 설치를 시작한 화면과 이어받은 화면에 같은 설치 결과를 표시한다. */
+  const settle = (value: InstallOutcome, from = snapshot.current, onCancel: VersionPhase = 'available') => {
+    if (value.application === 'applied' || value.application === 'overridden') set({ phase: 'updated', from })
+    else if (value.application === 'restart-required') set({ phase: 'restart' })
+    else if (value.application === 'cancelled') set({ phase: onCancel, error: 'cancelled' })
+    else set({ phase: 'update-failed', error: failure(value) })
+  }
   /**
    * 이전 화면이 시작한 업데이트(자기 자신을 지웠다 다시 설치)가 끝나 새 버전이 뜬 경우 결과 이어받기
    * 15분이 지난 요청은 버림
    * @param mine 이 확인 요청의 generation
+   * @param phase 취소 시 돌아갈 버전 확인 결과. DSH가 관리하는 npm 설치는 공식 업데이트 경로를 유지한다.
    * @returns 결과를 이어받았거나 더 새 요청이 생겼으면 true
    */
-  const resume = async (mine: number) => {
+  const resume = async (mine: number, phase: VersionPhase) => {
     const pending = storage.read()
     if (!pending || typeof pending.requestId !== 'string') return false
     if (now() - (pending.at || 0) > 15 * 60 * 1000) { storage.clear(); return false }
@@ -455,14 +463,10 @@ function createUpdater({ fetch: fetchImpl = (...args: Parameters<typeof fetch>) 
     }
     const waited = await manager!.waitForInstall?.(pending.requestId)
     if (mine !== generation) return true
-    if (waited?.ok && waited.value) {
-      storage.clear()
-      const outcome = waited.value
-      set(outcome.application === 'failed' ? { phase: 'update-failed', error: failure(outcome) } : { phase: 'updated', from: pending.from, error: '' })
-      return true
-    }
     storage.clear()
-    return false
+    if (!waited?.ok || waited.value == null) return false
+    settle(waited.value, pending.from, phase)
+    return true
   }
   /**
    * DSH 0.3+는 listBundles(options?)에도 정확히 1개 인자({})를 요구하고,
@@ -523,41 +527,28 @@ function createUpdater({ fetch: fetchImpl = (...args: Parameters<typeof fetch>) 
       const row = listed.value.find((item) => item.name === PLUGIN_ID)
       const current = row?.version ?? version, source = row?.source ?? null, updateMode = row?.update
       const npmPkg = registrySource(source, updateMode)
+      let latest: string, installSource = source
       if (npmPkg) {
-        const latest = await fetchRemoteVersion(`https://registry.npmjs.org/${encodeURIComponent(npmPkg)}/latest`)
-        if (mine !== generation) return
-        const hasNewer = compareVersions(latest, current) > 0
-        // DSH 0.3+(update === 'registry')는 DSH 본체 공식 업데이터를 쓰도록 안내하고,
-        // DSH 0.2.x npm 설치본은 여기서 바로 새 버전으로 installBundle할 수 있게 둔다.
-        set({ current, latest, source: updateMode === 'registry' ? source : `${npmPkg}@${latest}` })
-        if (await resume(mine)) return
-        if (mine !== generation) return
-        if (updateMode === 'registry') {
-          set({ phase: hasNewer ? 'registry-available' : 'registry-current' })
-        } else {
-          set({ phase: hasNewer ? 'available' : 'current' })
-        }
-        return
+        latest = await fetchRemoteVersion(`https://registry.npmjs.org/${encodeURIComponent(npmPkg)}/latest`)
+        // DSH 0.2.x npm 설치본만 여기서 새 버전을 지정해 직접 설치한다.
+        if (updateMode !== 'registry') installSource = `${npmPkg}@${latest}`
+      } else {
+        const github = githubSource(source)
+        if (!github) { set({ phase: 'unsupported', current, latest: null, source }); return }
+        if (github.ref && /^[0-9a-f]{7,40}$/i.test(github.ref)) { set({ phase: 'pinned', current, latest: null, source }); return }
+        latest = await fetchRemoteVersion(`https://raw.githubusercontent.com/${github.owner}/${github.repo}/${encodeURIComponent(github.ref || 'HEAD')}/package.json`)
       }
-      const github = githubSource(source)
-      if (!github) { set({ phase: 'unsupported', current, latest: null, source }); return }
-      if (github.ref && /^[0-9a-f]{7,40}$/i.test(github.ref)) { set({ phase: 'pinned', current, latest: null, source }); return }
-      const latest = await fetchRemoteVersion(`https://raw.githubusercontent.com/${github.owner}/${github.repo}/${encodeURIComponent(github.ref || 'HEAD')}/package.json`)
       if (mine !== generation) return
-      set({ current, latest, source })
-      if (await resume(mine)) return
-      if (mine !== generation) return
-      set({ phase: compareVersions(latest, current) > 0 ? 'available' : 'current' })
+      const hasNewer = compareVersions(latest, current) > 0
+      const phase = updateMode === 'registry'
+        ? (hasNewer ? 'registry-available' : 'registry-current')
+        : (hasNewer ? 'available' : 'current')
+      set({ current, latest, source: installSource })
+      if (await resume(mine, phase)) return
+      if (mine === generation) set({ phase })
     } catch (error) {
       if (mine === generation) set({ phase: 'check-failed', error: message(error as Error) })
     }
-  }
-  /** 설치 결과(application)에 맞는 상태 반영 */
-  const settle = (value: InstallOutcome) => {
-    if (value.application === 'applied' || value.application === 'overridden') set({ phase: 'updated', from: snapshot.current })
-    else if (value.application === 'restart-required') set({ phase: 'restart' })
-    else if (value.application === 'cancelled') set({ phase: 'available', error: 'cancelled' })
-    else set({ phase: 'update-failed', error: failure(value) })
   }
   /** 1단계: 업데이트 확인 요청 (새 버전이 있을 때만) */
   const update = () => { if (manager && snapshot.phase === 'available' && snapshot.source) set({ phase: 'confirm', error: '' }) }
@@ -1147,8 +1138,8 @@ function settingsPage(ctx: DshContext, form: ConfigForm<PluginSettings>, updater
             /** 켜짐 여부 저장 */
             onChange: (event) => change('authCookieShort', event.target.checked) })),
         React.createElement('p', { style: { margin: 0, opacity: 0.7 } }, ko
-          ? 'DSH는 켤 때마다 인증 쿠키를 하나씩 새로 만들고 30일 동안 남겨 둡니다. 많이 쌓이면 "Web authentication failed" 오류로 시작하지 못합니다. 켜 두면 새로 만드는 쿠키를 3일만 유지해 쌓이지 않게 합니다. 이미 쓰고 있는 쿠키에는 영향이 없습니다.'
-          : 'DSH creates a new auth cookie on every launch and keeps it for 30 days. Too many make it fail to start with "Web authentication failed". When on, new cookies last three days so they do not pile up. Cookies already in use are not affected.')),
+          ? '이 설정은 DSH 0.2.x에서만 적용됩니다. 켜면 새 인증 쿠키의 유효 기간을 3일로 줄여 쿠키가 쌓여 생기는 시작 오류를 예방합니다. 기존 쿠키에는 영향이 없습니다. DSH 0.3 이상(0.4 포함)에서는 authentication-token 또는 remote-connection의 cookieMaxAgeDays 설정으로 쿠키 유효 기간을 관리합니다.'
+          : 'This switch applies only to DSH 0.2.x. It limits new auth cookies to three days to prevent startup errors from accumulated cookies. Existing cookies are unaffected. DSH 0.3 and later, including 0.4, manage cookie lifetime through cookieMaxAgeDays in authentication-token or remote-connection.')),
       React.createElement('p', { style: { opacity: 0.7 } }, ko ? '설정은 바꾸는 즉시 저장되고 적용됩니다. 화면 언어는 설정 → 일반 설정 → 언어에서 한국어로 바꿀 수 있습니다.' : 'Changes apply and save immediately. Select Korean under Settings → General → Language.'),
       React.createElement('section', { 'aria-label': ko ? '소품·옷' : 'Accessories and outfit', style: { display: 'grid', gap: 10, borderTop: '1px solid rgba(127,127,127,.25)', paddingTop: 14 } },
         React.createElement('strong', null, ko ? '소품·옷' : 'Accessories and outfit'),
@@ -1648,6 +1639,7 @@ function apply(ctx: DshContext) {
     }
     // 플러그인 관리자는 선택적으로 연결: 없어도 캐릭터·테마·번역은 그대로 동작한다.
     if (typeof ctx.inject === 'function') {
+      // DSH 0.3.x는 점 표기가 필요하고 0.4에서도 자동으로 변환하므로 두 서비스 모두 점 표기를 유지한다.
       ctx.inject(['remote', 'remote.pluginManager'], (scope) => {
         updater.attach(scope.remote.pluginManager)
         scope.effect(() => () => updater.detach(), 'deepseek-harness-kr: updater')

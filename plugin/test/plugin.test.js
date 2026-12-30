@@ -83,7 +83,7 @@ test('sleep cancels departures, protects intro and wakes for waiting cards', asy
     const halfway = read('fleeX'); assert(halfway > 0)
     events.get('pointermove')(); assert.equal(read('fleeX'), halfway)
     frame(); frame(); assert.equal(read('fleeX'), 0); assert.equal(read('SLEEP.state'), 'active')
-    for (const trigger of ['work', 'disable', 'approval', 'data-question-reply']) {
+    for (const trigger of ['work', 'disable', 'approval', 'data-question-key']) {
       read('sleepGo()')
       if (trigger === 'work') working = true
       else if (trigger === 'disable') context.prefs.sleep.enabled = false
@@ -93,7 +93,7 @@ test('sleep cancels departures, protects intro and wakes for waiting cards', asy
       frame(); working = false; card = null; context.prefs.sleep.enabled = true; poll()
       timers.clear()
     }
-    for (const waiting of ['approval', 'data-question-reply']) {
+    for (const waiting of ['approval', 'data-question-key']) {
       read('sleepGo()'); depart(); frame(); frame(); frame(); frame()
       assert.equal(read('SLEEP.state'), 'asleep'); assert.equal(stopped, true)
       card = waiting; poll()
@@ -860,6 +860,19 @@ test('plugin settings page exposes feature and power saving switches', () => {
   } finally { h.dom.window.close() }
 })
 
+test('settings explain which DSH versions support the auth cookie switch', () => {
+  const h = clientHarness({ character: false, theme: false, translation: true })
+  try {
+    const ctx = h.ctx(); h.client.apply(ctx)
+    const Page = h.pages.get(packageName + '#deepseek-harness-kr')
+    ctx.locale.setLocale('ko')
+    const html = renderToStaticMarkup(React.createElement(Page, { view: 'page' }))
+    assert.match(html, /DSH 0\.2\.x에서만/)
+    assert.match(html, /DSH 0\.3.*0\.4.*authentication-token.*remote-connection.*cookieMaxAgeDays/)
+    ctx.dispose()
+  } finally { h.dom.window.close() }
+})
+
 test('settings page offers accessories, outfit and body type, and shares them with the character', async () => {
   const h = clientHarness({ character: false, theme: false, translation: false, glasses: true, bodyType: 'type2' })
   try {
@@ -893,6 +906,27 @@ test('core worker is registered for termination when the plugin unloads', async 
   const source = readSource(new URL('../../character/rig-live2d.ts', import.meta.url))   // Core Worker는 Live2D 렌더러가 띄움
   assert.match(source, /new Worker\(BASE \+ "dsc-core-worker\.js"\); \} catch \{ return; \}\s*life\.add\(\(\) => \{ try \{ w\.terminate\(\);? \} catch \{\} \}\)/)
   assert.match(bundle, /w\.terminate\(\)/)
+})
+
+test('DSH 0.3.x resolves the npm updater and credentials through dotted service names', async () => {
+  const h = clientHarness({ character: false, theme: false, translation: false })
+  try {
+    const ctx = h.ctx(), described = []
+    const pluginManager = fakeManager({ version: '1.0.4', source: 'deepseek-harness-kr@^1.0.4', update: 'registry' })
+    const credentials = { async describe(refs) { described.push(...refs); return { ok: true, value: {} } } }
+    ctx.inject = ([root, name], attach) => {
+      if (root !== 'remote') return
+      if (name === 'remote.pluginManager') attach({ remote: { pluginManager }, effect: ctx.effect })
+      if (name === 'remote.credentials') attach({ remote: { credentials }, effect: ctx.effect })
+    }
+    h.dom.window.fetch = remoteVersion('1.0.5')
+    h.client.apply(ctx); await settle()
+    const Page = h.pages.get(packageName + '#deepseek-harness-kr')
+    const html = renderToStaticMarkup(React.createElement(Page, { view: 'page' }))
+    assert.match(html, /For npm installs, use the official Update action/)
+    assert.deepEqual(described, ['DSH_TTS_API_KEY'])
+    ctx.dispose()
+  } finally { h.dom.window.close() }
 })
 
 test('update source parsing and version comparison', () => {
@@ -1010,6 +1044,49 @@ test('a reloaded plugin picks up the result of the update the previous instance 
   later.attach(fakeManager({ version: '0.1.0' })); await settle()
   assert.equal(later.getSnapshot().phase, 'available', 'an old pending record is ignored')
   assert.equal(stale.value, null)
+})
+
+test('resuming an install honors its outcome and falls back to version checks for a missing request', async () => {
+  const h = clientHarness(); after(() => h.dom.window.close())
+  const { createUpdater } = h.client.internals
+  for (const [value, phase, error] of [
+    [{ application: 'applied' }, 'updated', ''],
+    [{ application: 'overridden' }, 'updated', ''],
+    [{ application: 'restart-required' }, 'restart', ''],
+    [{ application: 'cancelled' }, 'available', 'cancelled'],
+    [{ application: 'failed', error: { code: 'network', diagnostic: 'offline' } }, 'update-failed', 'network: offline'],
+    [null, 'available', ''],
+  ]) {
+    const storage = memoryStorage(), manager = fakeManager()
+    storage.write({ requestId: 'in-flight', from: '0.1.1', to: '0.1.3', at: Date.now() })
+    manager.waitForInstall = async (id) => { manager.calls.push(['wait', id]); return { ok: true, value } }
+    const updater = createUpdater({ storage, fetch: remoteVersion('0.1.3') })
+    updater.attach(manager); await settle()
+    const state = updater.getSnapshot()
+    assert.deepEqual(manager.calls, [['wait', 'in-flight']])
+    assert.equal(state.phase, phase, value?.application ?? 'null')
+    assert.equal(state.error, error)
+    if (phase === 'updated') assert.equal(state.from, '0.1.1')
+    assert.equal(storage.value, null)
+  }
+})
+
+test('cancelled and missing install requests leave managed npm updates to DSH', async () => {
+  const h = clientHarness(); after(() => h.dom.window.close())
+  const { createUpdater } = h.client.internals
+  for (const value of [{ application: 'cancelled' }, null]) {
+    const storage = memoryStorage()
+    storage.write({ requestId: 'previous', from: '1.0.4', to: '1.0.5', at: Date.now() })
+    const manager = fakeManager({ version: '1.0.4', source: 'deepseek-harness-kr@^1.0.4', update: 'registry' })
+    manager.waitForInstall = async () => ({ ok: true, value })
+    const updater = createUpdater({ storage, fetch: remoteVersion('1.0.5') })
+    updater.attach(manager); await settle()
+    assert.equal(updater.getSnapshot().phase, 'registry-available')
+    assert.equal(updater.getSnapshot().error, value ? 'cancelled' : '')
+    assert.equal(storage.value, null)
+    updater.update(); await updater.confirm()
+    assert.deepEqual(manager.calls, [], 'the plugin must not reinstall a DSH-managed package')
+  }
 })
 
 test('updater reports current, unsupported, pinned, failures and a missing manager without installing', async () => {

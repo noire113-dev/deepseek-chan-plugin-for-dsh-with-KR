@@ -27,9 +27,8 @@ export const UI = {
 export function readStatus(doc: ParentNode): { running: boolean; waiting: "approval" | "question" | null } {
   const running = !!doc.querySelector(UI.stop);
   const waiting = doc.querySelector(UI.approval + ', [class*="Zf6DNq_card"]') ? "approval"
-    // 질문 카드 클래스명은 셸 빌드마다 해시가 바뀌어 곧 죽은 셀렉터가 된다. 셸이 안정적으로 내보내는
-    // data 속성을 먼저 보고, 구버전 셸을 위해 기존 해시도 함께 남긴다.
-    : doc.querySelector('[data-question-reply], [data-question-key], [class*="Nksazq_card"], [class*="wnLwla_card"]') ? "question" : null;
+    // 답변 기록은 제외하고 대기 중인 질문의 키와 구버전 셸의 질문 카드만 본다.
+    : doc.querySelector('[data-question-key], [class*="Nksazq_card"], [class*="wnLwla_card"]') ? "question" : null;
   return { running, waiting };
 }
 

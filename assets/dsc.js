@@ -252,7 +252,7 @@
   };
   function readStatus(doc) {
     const running = !!doc.querySelector(UI.stop);
-    const waiting = doc.querySelector(UI.approval + ', [class*="Zf6DNq_card"]') ? "approval" : doc.querySelector('[data-question-reply], [data-question-key], [class*="Nksazq_card"], [class*="wnLwla_card"]') ? "question" : null;
+    const waiting = doc.querySelector(UI.approval + ', [class*="Zf6DNq_card"]') ? "approval" : doc.querySelector('[data-question-key], [class*="Nksazq_card"], [class*="wnLwla_card"]') ? "question" : null;
     return { running, waiting };
   }
   function scanAddedNode(node, { running }) {
@@ -4163,9 +4163,8 @@
         };
         const SHOULDER = { holdMs: 1e3, movePx: 8 };
         const GRIP_HAND = '<g transform="translate(-0.8 3.2) scale(.8)"><path class="hand" d="M17 13 C 21 9, 31 9, 34 14 L 36 22 C 36.5 24, 34.5 25.5, 33 24 L 31.5 21.5 L 31.5 29.5 C 31.5 31.5, 28.5 31.5, 28.5 29.5 L 28.5 30.5 C 28.5 32.5, 25.5 32.5, 25.5 30.5 L 25.5 30.5 C 25.5 32.5, 22.5 32.5, 22.5 30.5 L 22.5 29 C 22.5 31, 19.5 31, 19.5 29 L 19.5 21 C 17.5 19, 16 16, 17 13 Z"/><path class="crease" d="M25.5 23 L 25.5 30 M 28.5 23 L 28.5 29.5 M 22.5 23 L 22.5 29"/></g>';
-        let gripRing = null, gripRingTimer = 0;
+        let gripRing = null;
         const showGripRing = (mode, x = 0, y = 0) => {
-          clearTimeout(gripRingTimer);
           const root = document.documentElement;
           if (mode === "off") {
             gripRing?.classList.remove("show", "run");
@@ -4187,7 +4186,6 @@
           gripRing.classList.remove("run");
           void gripRing.offsetWidth;
           gripRing.classList.add("show", "run");
-          if (mode === "hint") gripRingTimer = setTimeout(() => showGripRing("off"), SHOULDER.holdMs + 450);
         };
         const moveGripRing = (x, y) => {
           if (!gripRing) return;
@@ -4387,6 +4385,11 @@
           return false;
         };
         const beginCarry = (e, pending, px, py, now) => {
+          if (shoulderHold) {
+            clearTimeout(shoulderHold);
+            shoulderHold = 0;
+            showGripRing("off");
+          }
           cancelWalk();
           drag.on = true;
           drag.touch = e.pointerType === "touch" || !!(pending && pending.touchGrab);
@@ -4498,6 +4501,7 @@
           clearTimeout(touchHold);
           clearTimeout(shoulderHold);
           shoulderHold = 0;
+          if (shortShoulder) showGripRing("off");
           drag.pending = null;
           strokeFrom = null;
           if (PET) PET.press(false);
@@ -4506,8 +4510,6 @@
               document.documentElement.classList.remove("dsc-grabbing");
               return;
             }
-            if (shortShoulder && !cancel) showGripRing("hint", e.clientX, e.clientY);
-            else if (shortShoulder) showGripRing("off");
             if (!cancel && pending.h) onTouch(pending.h[0], pending.h[1], pending.h[2]);
             return;
           }

@@ -2282,15 +2282,14 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
       // 꾹 누르기 표시: 마우스 커서 자리를 손 아이콘과 1초 동안 차오르는 고리가 대신함 (글 없이 "이만큼 누르고 있으면 된다"를 보여 줌)
       // 표시 중에는 진짜 커서를 숨기고(html.dsc-ring) 아이콘이 커서를 따라다님. 끝나면 원래 커서로 돌아옴
       const GRIP_HAND = '<g transform="translate(-0.8 3.2) scale(.8)"><path class="hand" d="M17 13 C 21 9, 31 9, 34 14 L 36 22 C 36.5 24, 34.5 25.5, 33 24 L 31.5 21.5 L 31.5 29.5 C 31.5 31.5, 28.5 31.5, 28.5 29.5 L 28.5 30.5 C 28.5 32.5, 25.5 32.5, 25.5 30.5 L 25.5 30.5 C 25.5 32.5, 22.5 32.5, 22.5 30.5 L 22.5 29 C 22.5 31, 19.5 31, 19.5 29 L 19.5 21 C 17.5 19, 16 16, 17 13 Z"/><path class="crease" d="M25.5 23 L 25.5 30 M 28.5 23 L 28.5 29.5 M 22.5 23 L 22.5 29"/></g>';
-      let gripRing: HTMLElement | null = null, gripRingTimer = 0;
+      let gripRing: HTMLElement | null = null;
       /**
        * 꾹 누르기 고리 표시
-       * @param mode "hold" = 누르는 동안 1초에 걸쳐 차오름, "hint" = 짧게 눌렀다 뗐을 때 한 번 차오르는 모습을 보여 주고 사라짐, "off" = 숨김
+       * @param mode "hold" = 누르는 동안 1초에 걸쳐 차오름, "off" = 숨김
        * @param x 창 x 좌표(clientX)
        * @param y 창 y 좌표(clientY)
        */
-      const showGripRing = (mode: "hold" | "hint" | "off", x = 0, y = 0) => {
-        clearTimeout(gripRingTimer);
+      const showGripRing = (mode: "hold" | "off", x = 0, y = 0) => {
         const root = document.documentElement;
         if (mode === "off") { gripRing?.classList.remove("show", "run"); root.classList.remove("dsc-ring"); return; }
         if (!gripRing) {
@@ -2305,7 +2304,6 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
         moveGripRing(x, y);
         root.classList.add("dsc-ring");
         gripRing.classList.remove("run"); void gripRing.offsetWidth; gripRing.classList.add("show", "run");   // 고리를 처음부터 다시 채움
-        if (mode === "hint") gripRingTimer = setTimeout(() => showGripRing("off"), SHOULDER.holdMs + 450);
       };
       /** 고리 아이콘을 커서 자리(가운데 맞춤)로 옮김 */
       const moveGripRing = (x: number, y: number) => {
@@ -2523,6 +2521,7 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
        * @param py 커서 y (창 안 = 창 좌표, 펫 창 = 화면 좌표)
        */
       const beginCarry = (e: PointerEvent, pending: DragPending, px: number, py: number, now: number) => {
+        if (shoulderHold) { clearTimeout(shoulderHold); shoulderHold = 0; showGripRing("off"); }
         cancelWalk();   // 산책 가려고 말하던 중이면 취소
         drag.on = true; drag.touch = e.pointerType === "touch" || !!(pending && pending.touchGrab); drag.samples = []; free.anim = null; free.k = shown.k; free.mode = freeMode(); free.applied = true; petDocked = false;
         walk.safeHold = false; walk.area = null; walk.displayId = "";   // 펫 산책 복구 뒤 안전 영역 유지는 사용자가 끌면 해제
@@ -2626,12 +2625,11 @@ export function createCharacter({ base, life, pet = null, prefs: initialPrefs = 
         if (!pending || e.pointerId !== pending.id) return;   // 다른 손가락의 이벤트가 첫 손가락의 길게 누르기를 취소하지 않게 함
         const shortShoulder = !!shoulderHold;   // 어깨를 꾹 누르기 전에(1초 안에, 움직이지 않고) 뗌
         clearTimeout(touchHold); clearTimeout(shoulderHold); shoulderHold = 0;
+        if (shortShoulder) showGripRing("off");
         drag.pending = null; strokeFrom = null;
         if (PET) PET.press(false);
         if (!drag.on) {
           if (pending.shoulderGrab) { document.documentElement.classList.remove("dsc-grabbing"); return; }   // 어깨를 꾹 쥐었다가 옮기지 않고 놓음 = 반응 없음
-          if (shortShoulder && !cancel) showGripRing("hint", e.clientX, e.clientY);   // 짧게 눌렀으면 차오르는 고리로 꾹 누르는 법을 알려 줌 (터치 반응은 그대로)
-          else if (shortShoulder) showGripRing("off");
           if (!cancel && pending.h) onTouch(pending.h[0], pending.h[1], pending.h[2]);   // 끌지 않고 뗌 = 터치 (그림 위에서 눌렀을 때만)
           return;
         }

@@ -11,8 +11,15 @@ test('작업 상태: 생성 중지 버튼이면 실행 중, 승인·질문 카�
   assert.deepEqual(readStatus(page('<button aria-label="생성 중지"></button>')), { running: true, waiting: null })
   assert.deepEqual(readStatus(page('<button aria-label="Stop generating"></button><div aria-label="Approval details"></div>')), { running: true, waiting: 'approval' })
   assert.deepEqual(readStatus(page('<div class="Zf6DNq_card"></div>')).waiting, 'approval')
-  assert.deepEqual(readStatus(page('<div data-question-reply></div>')).waiting, 'question')
+  assert.equal(readStatus(page('<div data-question-key="q1"></div>')).waiting, 'question')
   assert.deepEqual(readStatus(page('<div class="x wnLwla_card"></div>')).waiting, 'question')
+})
+
+test('질문에 답하고 나면 이전 답변이 화면에 남아 있어도 대기를 끝낸다', () => {
+  const doc = page('<div data-question-reply="q1"></div><div data-question-key="q2"></div>')
+  assert.equal(readStatus(doc).waiting, 'question')
+  doc.querySelector('[data-question-key]').remove()
+  assert.equal(readStatus(doc).waiting, null)
 })
 
 test('새 노드: 턴 실패 문구는 늘 찾고, 도구 이름은 작업 중일 때만 말풍선 문구로 바꾼다', () => {

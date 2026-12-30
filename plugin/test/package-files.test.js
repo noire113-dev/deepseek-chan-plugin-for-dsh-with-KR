@@ -90,6 +90,12 @@ async function missingFiles(files) {
   return { reached, missing: [...reached].filter((rel) => !alwaysIncluded.has(rel) && !isListed(rel, files)) }
 }
 
+test('DSH 호환 버전은 package.json 최상위 engines에 선언한다', async () => {
+  const pkg = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'))
+  assert.equal(pkg.engines.dsh, '>=0.2.1-rc.5 <0.5.0')
+  assert.equal(pkg.dsh.engines, undefined)
+})
+
 test('files 화이트리스트가 엔트리에서 도달하는 모든 상대 import를 덮는다', async () => {
   const pkg = JSON.parse(await readFile(resolve(root, 'package.json'), 'utf8'))
   const files = pkg.files

@@ -69,8 +69,8 @@ export interface PluginManager {
   installBundle(spec: string, options: { enabled: boolean; requestId: string }): Promise<RemoteResult<InstallOutcome>>
   /** 이름으로 플러그인 제거 */
   removeBundle(name: string): Promise<RemoteResult<InstallOutcome>>
-  /** requestId로 보낸 설치가 끝날 때까지 대기. 없는 Harness 버전도 있음 */
-  waitForInstall?(requestId: string): Promise<RemoteResult<InstallOutcome>>
+  /** requestId로 보낸 설치가 끝날 때까지 대기. 요청을 찾지 못하면 null, 구버전에서는 메서드 자체가 없을 수 있음 */
+  waitForInstall?(requestId: string): Promise<RemoteResult<InstallOutcome | null>>
 }
 
 /** remote.credentials: 값은 돌려주지 않고 저장 여부만 전달 */

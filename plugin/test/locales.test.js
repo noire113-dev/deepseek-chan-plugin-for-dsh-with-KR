@@ -45,6 +45,16 @@ test('병합: 자리표시자가 다르거나 영어에 없는 키·빈 번역�
   assert.deepEqual(ko, { ns: { c: '기존' } }, '원본은 바꾸지 않는다')
 })
 
+test('플러그인 관리자는 실패한 작업과 사유를 따로 받고 설치 출처를 source로 표시한다', async () => {
+  const { pluginManager } = JSON.parse(await readFile(new URL('../locales.ko.json', import.meta.url), 'utf8'))
+  for (const key of ['failedEnable', 'failedDisable', 'failedUninstall', 'failedRowEnable', 'failedRowDisable']) {
+    assert.ok(pluginManager[key], key)
+    assert.deepEqual(placeholders(pluginManager[key]), [], key)
+  }
+  assert.deepEqual(placeholders(pluginManager.failedWithReason), ['{action}', '{reason}'])
+  assert.deepEqual(placeholders(pluginManager.updateStepInstalling), ['{source}', '{version}'])
+})
+
 test('한국어 사전의 모든 문구는 문자열이고 자리표시자 중괄호 짝이 맞다', async () => {
   // 구분자·접두어처럼 한국어에서는 비워 두는 값(예: sentenceSeparator)이 있어 빈 문자열은 허용한다
   const ko = JSON.parse(await readFile(new URL('../locales.ko.json', import.meta.url), 'utf8'))
